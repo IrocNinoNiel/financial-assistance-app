@@ -11,7 +11,20 @@ const PARENT_MODULES = [
   { name: 'Setup Manager',     sorter: 5 },
   { name: 'Settings',          sorter: 6 },
   { name: 'Document Tracking', sorter: 7 },
+  { name: 'Reports',           sorter: 8 },
 ];
+
+// Modules only some roles may use. Other roles get the permission row with
+// every flag off, so the menu hides it. Modules not listed are open to all.
+// Role names are compared case-insensitively against the seeded role names.
+const RESTRICTED_MODULES: Record<string, string[]> = {
+  Reports: ['system admin', 'financial assistance coordinator', 'sponsor'],
+};
+
+const isAllowed = (moduleName: string, roleName: string): boolean => {
+  const allowed = RESTRICTED_MODULES[moduleName];
+  return !allowed || allowed.includes(roleName.toLowerCase());
+};
 
 // Child modules keyed by their parent name
 const CHILD_MODULES: Record<string, { name: string; sorter: number }[]> = {
@@ -122,14 +135,15 @@ async function seedPermissions(): Promise<void> {
       if (existing) {
         skipped++;
       } else {
+        const granted = isAllowed(mod.name, role.name);
         await prisma.modulePermission.create({
           data: {
             role_id: role.id,
             module_id: mod.id,
-            show: true,
-            edit: true,
-            save: true,
-            delete: true,
+            show: granted,
+            edit: granted,
+            save: granted,
+            delete: granted,
           },
         });
         created++;

@@ -217,7 +217,7 @@ const commonValidationMiddleware = [
 
   // College Information
   body('collegeProgramName').optional({ nullable: true, checkFalsy: true }).isString().withMessage(VALIDATION_MESSAGES.COLLEGE_PROGRAM_NAME_REQUIRED),
-  body('collegeYearLevel').optional({ nullable: true, checkFalsy: true }).isInt().withMessage(VALIDATION_MESSAGES.COLLEGE_YEAR_LEVEL_INVALID),
+  body('collegeYearLevel').optional({ nullable: true, checkFalsy: true }).isInt({ min: 1, max: 5 }).withMessage(VALIDATION_MESSAGES.COLLEGE_YEAR_LEVEL_INVALID),
   body('collegeAwardHonor')
     .optional({ nullable: true, checkFalsy: true })
     .customSanitizer(normalizeAwardHonor)
@@ -535,7 +535,7 @@ export const validateSchool = [
 export const validateAcademicYear = [
   body("academicYearStart").isInt().withMessage(VALIDATION_MESSAGES.ACADEMIC_YEAR_START_REQUIRED),
   body("academicYearEnd").isInt().withMessage(VALIDATION_MESSAGES.ACADEMIC_YEAR_END_REQUIRED),
-  body("schoolTerm").isInt().withMessage(VALIDATION_MESSAGES.ACADEMIC_YEAR_TERM_REQUIRED)
+  body("schoolTerm").isInt({ min: 1, max: 3 }).withMessage(VALIDATION_MESSAGES.ACADEMIC_YEAR_TERM_REQUIRED)
     .custom(async (value, { req }) => {
       const { academicYearStart, academicYearEnd } = req.body;
       const academicYearId  = req.params.academicYearId || null;
@@ -1357,4 +1357,69 @@ export const validateDtsUserOffice = [
     .custom((value) => value === null || (typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)))
     .withMessage(VALIDATION_MESSAGES.DTS_OFFICE_ID_INVALID),
   validateErrors
+];
+
+// ==========================================
+// Reports
+// ==========================================
+// Shape checks only. Ownership, field visibility and academic-year existence
+// are enforced in report/service.
+
+const REPORT_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const reportList = (value: unknown): string[] =>
+  (Array.isArray(value) ? value : String(value).split(','))
+    .map((v) => String(v).trim())
+    .filter(Boolean);
+
+const isReportAcademicYear = (value: unknown) => {
+  const match = /^(\d{4})-(\d{4})$/.exec(String(value));
+  if (!match || Number(match[2]) !== Number(match[1]) + 1) {
+    throw new Error(VALIDATION_MESSAGES.REPORT_ACADEMIC_YEAR_INVALID);
+  }
+  return true;
+};
+
+const isReportYearLevels = (value: unknown) => {
+  const levels = reportList(value);
+  if (!levels.every((v) => /^[1-5]$/.test(v))) {
+    throw new Error(VALIDATION_MESSAGES.REPORT_YEAR_LEVELS_INVALID);
+  }
+  return true;
+};
+
+const isReportSponsorshipIds = (value: unknown) => {
+  if (!reportList(value).every((v) => REPORT_UUID_PATTERN.test(v))) {
+    throw new Error(VALIDATION_MESSAGES.REPORT_SPONSORSHIP_IDS_INVALID);
+  }
+  return true;
+};
+
+const REPORT_FORMATS = ['json', 'pdf', 'xlsx'];
+const REPORT_GRANTEE_TYPES = ['all', 'active', 'delisted', 'graduated'];
+
+export const validateReportQuery = [
+  query('format').optional({ values: 'falsy' }).isIn(REPORT_FORMATS).withMessage(VALIDATION_MESSAGES.REPORT_FORMAT_INVALID),
+  query('type').optional({ values: 'falsy' }).isIn(REPORT_GRANTEE_TYPES).withMessage(VALIDATION_MESSAGES.REPORT_GRANTEE_TYPE_INVALID),
+  query('availability').optional({ values: 'falsy' }).isIn(['available', 'full']).withMessage(VALIDATION_MESSAGES.REPORT_AVAILABILITY_INVALID),
+  query('academic_year').optional({ values: 'falsy' }).custom(isReportAcademicYear),
+  query('semester').optional({ values: 'falsy' }).isInt({ min: 1, max: 3 }).withMessage(VALIDATION_MESSAGES.REPORT_SEMESTER_INVALID),
+  query('year_levels').optional({ values: 'falsy' }).custom(isReportYearLevels),
+  query('sponsorship_ids').optional({ values: 'falsy' }).custom(isReportSponsorshipIds),
+  validateErrors,
+];
+
+export const validateReportAdhoc = [
+  body('fields')
+    .isArray({ min: 1 }).withMessage(VALIDATION_MESSAGES.REPORT_FIELDS_REQUIRED)
+    .custom((fields: unknown[]) => fields.every((f) => typeof f === 'string' && f.trim() !== ''))
+    .withMessage(VALIDATION_MESSAGES.REPORT_FIELDS_REQUIRED),
+  body('format').optional({ values: 'falsy' }).isIn(REPORT_FORMATS).withMessage(VALIDATION_MESSAGES.REPORT_FORMAT_INVALID),
+  body('type').optional({ values: 'falsy' }).isIn(REPORT_GRANTEE_TYPES).withMessage(VALIDATION_MESSAGES.REPORT_GRANTEE_TYPE_INVALID),
+  body('sort').optional({ values: 'falsy' }).isString().matches(/^[A-Za-z0-9]+:(asc|desc)$/).withMessage(VALIDATION_MESSAGES.REPORT_SORT_INVALID),
+  body('academicYear').optional({ values: 'falsy' }).custom(isReportAcademicYear),
+  body('semester').optional({ values: 'falsy' }).isInt({ min: 1, max: 3 }).withMessage(VALIDATION_MESSAGES.REPORT_SEMESTER_INVALID),
+  body('yearLevels').optional({ values: 'falsy' }).custom(isReportYearLevels),
+  body('sponsorshipIds').optional({ values: 'falsy' }).custom(isReportSponsorshipIds),
+  validateErrors,
 ];

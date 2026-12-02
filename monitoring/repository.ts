@@ -29,20 +29,25 @@ export const getGranteesRepo = async (
 export const findGranteeAppRepo = (prisma: PrismaClient, applicationId: string) =>
   prisma.sponsorshipApplication.findFirst({
     where: { id: uuidToBinary(applicationId), record_status: true },
+    include: { sponsorship: { select: { duration_from: true } } },
   });
 
+// Writes the lifecycle status with its effective date and remarks. The legacy
+// `remarks` column is left alone so earlier stage notes are kept.
 export const updateGranteeStatusRepo = (
   prisma: PrismaClient,
   applicationId: string,
   status: string,
-  remarks: string | undefined,
+  statusChangedAt: Date,
+  statusRemarks: string | null,
   userId: string,
 ) =>
   prisma.sponsorshipApplication.update({
     where: { id: uuidToBinary(applicationId) },
     data: {
       application_status: status as any,
-      remarks: remarks ?? undefined,
+      status_changed_at: statusChangedAt,
+      status_remarks: statusRemarks,
       updated_by: uuidToBinary(userId),
     },
   });

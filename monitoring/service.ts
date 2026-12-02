@@ -6,6 +6,9 @@ import {
   VALIDATION_MESSAGES,
   binaryToUuid,
   extractUserFromToken,
+  manilaToday,
+  parseManilaDate,
+  toManilaDateString,
   uuidToBinary,
 } from "../utils";
 import { getUserRole } from "../authentication/service";
@@ -67,9 +70,11 @@ const toGranteeRow = (row: any, seq: number) => ({
   gender: row.student?.sex ?? null,
   yearLevel: row.student?.college_year_level ?? null,
   course: row.student?.college_program_name ?? null,
-  school: row.student?.college_school?.name ?? null,
+  school: row.student?.college_school?.school_name ?? null,
   gwa: row.student?.gwa ?? null,
   status: STATUS_LABEL[row.application_status] ?? row.application_status,
+  statusDate: toManilaDateString(row.status_changed_at),
+  statusRemarks: row.status_remarks ?? null,
 });
 
 export const getGrantees = async (
@@ -122,7 +127,7 @@ export const getGrantees = async (
 
 export const changeGranteeStatus = async (
   applicationId: string,
-  payload: { status?: string; remarks?: string },
+  payload: { status?: string; remarks?: string; graduationDate?: string },
   authHeader: string,
 ) => {
   const target = payload.status?.toUpperCase();
@@ -134,7 +139,25 @@ export const changeGranteeStatus = async (
     throw new Error(VALIDATION_MESSAGES.DELIST_REMARKS_REQUIRED);
   }
 
-  const app = await findGranteeAppRepo(prisma, applicationId);
+  // An explicit graduation date is only meaningful for GRADUATED, must be a real
+  // calendar date, and cannot be in the future (Manila time).
+  let effectiveDate: Date | null = null;
+  const hasGraduationDate =
+    payload.graduationDate !== undefined && payload.graduationDate !== null && payload.graduationDate !== "";
+  if (hasGraduationDate) {
+    if (target !== APPLICATION_STATUS.GRADUATED) {
+      throw new Error(VALIDATION_MESSAGES.GRADUATION_DATE_ONLY_FOR_GRADUATED);
+    }
+    effectiveDate = parseManilaDate(payload.graduationDate);
+    if (!effectiveDate) {
+      throw new Error(VALIDATION_MESSAGES.GRADUATION_DATE_INVALID);
+    }
+    if (payload.graduationDate > manilaToday()) {
+      throw new Error(VALIDATION_MESSAGES.GRADUATION_DATE_IN_FUTURE);
+    }
+  }
+
+  const app: any = await findGranteeAppRepo(prisma, applicationId);
   if (!app) {
     throw new Error(VALIDATION_MESSAGES.GRANTEE_NOT_FOUND);
   }
@@ -142,8 +165,22 @@ export const changeGranteeStatus = async (
     throw new Error(VALIDATION_MESSAGES.GRANTEE_NOT_ACTIVE);
   }
 
-  const { userId } = extractUserFromToken(authHeader);
-  await updateGranteeStatusRepo(prisma, applicationId, target, payload.remarks, userId);
+  const sponsorshipStart = toManilaDateString(app.sponsorship?.duration_from);
+  if (hasGraduationDate && sponsorshipStart && payload.graduationDate < sponsorshipStart) {
+    throw new Error(VALIDATION_MESSAGES.GRADUATION_DATE_BEFORE_SPONSORSHIP);
+  }
 
-  return { applicationId, status: target, remarks: payload.remarks ?? null };
+  const statusChangedAt = effectiveDate ?? new Date();
+  const statusRemarks = payload.remarks ? String(payload.remarks) : null;
+
+  const { userId } = extractUserFromToken(authHeader);
+  await updateGranteeStatusRepo(prisma, applicationId, target, statusChangedAt, statusRemarks, userId);
+
+  return {
+    applicationId,
+    status: target,
+    remarks: statusRemarks,
+    statusDate: toManilaDateString(statusChangedAt),
+    statusRemarks,
+  };
 };
