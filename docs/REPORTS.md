@@ -29,7 +29,7 @@ persisted export audit table, PDF letterhead/logo, CSV.
 |---|---|
 | System admin, Financial assistance coordinator | All reports, all sponsorships, all fields |
 | Sponsor | All reports, **only their own sponsorships**; sensitive ad hoc fields hidden (§7) |
-| Student, office roles (Budget, Mayor's, Treasurer's, Cashier, Accounting) | None (403) |
+| Student, office roles (Budget, Mayor's, Treasurer's, Cashier, Accounting, DTS Officer) | None: `400` with `errorMessage: "FORBIDDEN"`, the same as other role-restricted routes |
 
 A sponsor who passes a sponsorship ID they do not own gets `400` with
 `REPORT_SPONSORSHIP_FORBIDDEN`. A top-level **Reports** menu module (sorter 8) is seeded in

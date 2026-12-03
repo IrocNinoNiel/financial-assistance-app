@@ -357,7 +357,8 @@ export const getGranteeReport = async (
         title: TYPE_TITLE[type],
         filters: lines,
         columns: columnsJson(columns),
-        rows: data.map(toGranteeReportRow),
+        // `group` only drives PDF group header rows; keep it out of the API.
+        rows: data.map(toGranteeReportRow).map(({ group, ...row }) => row),
         groups,
         totalCount,
         offset: f.offset,

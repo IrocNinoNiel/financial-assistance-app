@@ -131,6 +131,7 @@ describe('GET /api/v1/reports/grantees', () => {
       statusRemarks: 'GWA below requirement',
       statusDate: '2026-10-05',
     });
+    expect(data.rows[0]).not.toHaveProperty('group');
     expect(data.groups).toEqual([{ label: 'Tulong Dunong · Batch 2', count: 1 }]);
     expect(granteeWhere().application_status).toEqual({ in: ['DELISTED'] });
   });
