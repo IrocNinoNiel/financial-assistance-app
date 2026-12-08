@@ -171,6 +171,15 @@ components:
         status:
           type: string
           enum: [ACTIVE, DELISTED, GRADUATED]
+        statusDate:
+          type: string
+          format: date
+          nullable: true
+          description: "Effective date of the DELISTED/GRADUATED change (graduation date for GRADUATED), YYYY-MM-DD."
+        statusRemarks:
+          type: string
+          nullable: true
+          description: "Remarks given with the DELISTED/GRADUATED change."
 
     GranteeStatusChangeRequest:
       type: object
@@ -182,7 +191,13 @@ components:
           enum: [DELISTED, GRADUATED]
         remarks:
           type: string
-          description: "Required when status is DELISTED."
+          description: "Required when status is DELISTED. Stored in status_remarks; the stage `remarks` column is not changed."
+        graduationDate:
+          type: string
+          format: date
+          description: >
+            Optional, GRADUATED only. YYYY-MM-DD, not in the future (Asia/Manila) and not before the
+            sponsorship's duration_from. Defaults to the date of the change.
 
   responses:
     ValidationError:

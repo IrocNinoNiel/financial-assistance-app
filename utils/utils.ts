@@ -67,3 +67,27 @@ export const getQueryParams = (req: any): QueryParams => {
     duration_to: (duration_to && duration_to !== 'undefined' && duration_to !== 'null') ? String(duration_to) : null,
   };
 };
+// Calendar dates in this system are Philippine dates. These helpers keep the
+// YYYY-MM-DD <-> Date conversion in one place so "today" and stored dates agree
+// regardless of the server's own timezone.
+const MANILA_TZ = 'Asia/Manila';
+
+// Formats a Date as the YYYY-MM-DD calendar date it falls on in Manila.
+export const toManilaDateString = (value: Date | string | null | undefined): string | null => {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  if (isNaN(date.getTime())) return null;
+  return date.toLocaleDateString('en-CA', { timeZone: MANILA_TZ });
+};
+
+// Today's calendar date in Manila, as YYYY-MM-DD.
+export const manilaToday = (): string => toManilaDateString(new Date()) as string;
+
+// Parses a strict YYYY-MM-DD string into the Date of Manila midnight on that
+// day. Returns null for anything that is not a real calendar date.
+export const parseManilaDate = (value: unknown): Date | null => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(`${value}T00:00:00+08:00`);
+  if (isNaN(date.getTime()) || toManilaDateString(date) !== value) return null;
+  return date;
+};

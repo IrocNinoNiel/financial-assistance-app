@@ -26,6 +26,8 @@ const granteeRecord = () => ({
   id: bin(1),
   award_number: 'AWD-001-0001',
   application_status: 'AWARDED',
+  status_changed_at: null,
+  status_remarks: null,
   student: {
     id: bin(2),
     first_name: 'Juan',
@@ -36,7 +38,7 @@ const granteeRecord = () => ({
     college_year_level: 3,
     college_program_name: 'BS Computer Science',
     gwa: 1.75,
-    college_school: { name: 'ABC University' },
+    college_school: { school_name: 'ABC University' },
   },
   sponsorship: {
     name: 'TDP Scholarship',
@@ -79,6 +81,8 @@ describe('GET /api/v1/monitoring/grantees', () => {
       school: 'ABC University',
       gwa: 1.75,
       status: 'ACTIVE',
+      statusDate: null,
+      statusRemarks: null,
     });
   });
 
@@ -192,7 +196,52 @@ describe('PUT /api/v1/monitoring/grantees/:id/status', () => {
 
     expect(res.status).toBe(200);
     expect(updateData().application_status).toBe('DELISTED');
-    expect(updateData().remarks).toBe('Dropped below required GWA');
+    expect(updateData().status_remarks).toBe('Dropped below required GWA');
+    expect(updateData().status_changed_at).toBeInstanceOf(Date);
+    // Stage notes in the legacy remarks column are no longer overwritten.
+    expect(updateData()).not.toHaveProperty('remarks');
+  });
+
+  it('stores an entered graduation date as Manila midnight', async () => {
+    const res = await auth(request(app).put(url)).send({
+      status: 'GRADUATED',
+      graduationDate: '2026-04-15',
+    });
+
+    expect(res.status).toBe(200);
+    expect(updateData().status_changed_at.toISOString()).toBe('2026-04-14T16:00:00.000Z');
+    expect(updateData().status_remarks).toBeNull();
+    expect(res.body.data.statusDate).toBe('2026-04-15');
+  });
+
+  it.each([
+    ['not a date', 'GRADUATED', '15/04/2026', 'Graduation date must be a valid date'],
+    ['an impossible date', 'GRADUATED', '2026-02-30', 'Graduation date must be a valid date'],
+    ['in the future', 'GRADUATED', '2999-01-01', 'cannot be in the future'],
+    ['given when delisting', 'DELISTED', '2026-04-15', 'only be given when the status is GRADUATED'],
+  ])('rejects a graduation date that is %s', async (_label, status, graduationDate, message) => {
+    const res = await auth(request(app).put(url)).send({ status, remarks: 'x', graduationDate });
+
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(res.body)).toContain(message);
+    expect(__mockPrisma.sponsorshipApplication.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects a graduation date before the sponsorship started', async () => {
+    __mockPrisma.sponsorshipApplication.findFirst.mockResolvedValue({
+      id: bin(1),
+      application_status: 'AWARDED',
+      sponsorship: { duration_from: new Date('2026-06-01T00:00:00+08:00') },
+    });
+
+    const res = await auth(request(app).put(url)).send({
+      status: 'GRADUATED',
+      graduationDate: '2026-05-31',
+    });
+
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(res.body)).toContain('earlier than the start of the sponsorship');
+    expect(__mockPrisma.sponsorshipApplication.update).not.toHaveBeenCalled();
   });
 
   it('rejects delisting without remarks', async () => {

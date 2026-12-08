@@ -454,6 +454,10 @@ model sponsorshipApplication {
   exam_status        EvaluationStatus   @default(PENDING)
   record_status      Boolean            @default(true)
   award_number       String?
+  // Post-award lifecycle (DELISTED/GRADUATED): effective date and remarks of the
+  // last status change. Kept apart from `remarks`, which holds stage notes.
+  status_changed_at  DateTime?
+  status_remarks     String?            @db.Text
   created_at         DateTime           @default(now())
   updated_at         DateTime           @updatedAt
   created_by         Bytes              @db.Binary(16)

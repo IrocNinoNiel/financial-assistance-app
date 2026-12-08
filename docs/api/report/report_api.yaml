@@ -1,0 +1,805 @@
+openapi: 3.0.3
+info:
+  title: "Reports API"
+  version: "1.0.0"
+  description: >
+    Available Sponsors, grantee lists (All / Active / Delisted / Graduated) and the ad hoc
+    checklist report. Every report returns paginated JSON by default, or a file download
+    with `format=pdf` or `format=xlsx`. Full design and rules: docs/REPORTS.md.
+
+
+    **Access.** System admin and financial assistance coordinator see everything. A sponsor
+    sees only their own sponsorships and cannot select the sensitive ad hoc fields (income,
+    addresses, special categories, emergency contact, birth details, contact details).
+    Every other role is refused with `400` and `errorMessage: "FORBIDDEN"`.
+
+
+    **Term filter ("covered during").** `academic_year` (and optional `semester`) selects
+    the matching academicYear rows; the range is their earliest `date_from` to latest
+    `date_to`. A sponsorship (and so its grantees) is included when its
+    `duration_from`–`duration_to` overlaps that range. Year only = all terms of that year.
+
+
+    **Exports.** PDF and Excel include every matching row, up to 5000. Files are built in
+    memory and returned with `Content-Disposition: attachment`; nothing is stored on the
+    server. Year Level and GWA are the students' current values, not the values at the
+    time of the chosen term.
+
+servers:
+  - url: "/api/v1"
+    description: "Application API base"
+
+tags:
+  - name: "Reports"
+    description: "Sponsor, grantee and ad hoc reports with JSON, PDF and Excel output"
+
+paths:
+  /reports/sponsors:
+    get:
+      tags: ["Reports"]
+      summary: "Available Sponsors report"
+      description: >
+        All active sponsorships matching the filters, with slots, awarded grantees (AWARDED +
+        DELISTED + GRADUATED), remaining slots (`max(slots - awarded, 0)`) and availability
+        (`Available` when remaining > 0, otherwise `Full`). Sorted newest academic year first,
+        then name and batch. A sponsor sees only their own sponsorships. `year_levels` is
+        accepted but has no effect on this report.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/SponsorshipIds"
+        - $ref: "#/components/parameters/AcademicYear"
+        - $ref: "#/components/parameters/Semester"
+        - name: availability
+          in: query
+          required: false
+          description: "Only sponsorships that are available, or only those that are full."
+          schema:
+            type: string
+            enum: [available, full]
+        - $ref: "#/components/parameters/Format"
+        - $ref: "#/components/parameters/Offset"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: "JSON report, or a PDF/XLSX download when `format` asks for one."
+          headers:
+            Content-Disposition:
+              $ref: "#/components/headers/ContentDisposition"
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        allOf:
+                          - $ref: "#/components/schemas/ReportPage"
+                          - type: object
+                            properties:
+                              rows:
+                                type: array
+                                items:
+                                  $ref: "#/components/schemas/SponsorRow"
+              example:
+                statusCode: 200
+                message: "Request Successfully Accepted!"
+                generatedAt: 1796333613674
+                data:
+                  title: "Available Sponsors"
+                  filters: ["Sponsor: All", "Academic Year: All", "Availability: All"]
+                  columns:
+                    - { key: name, label: "Sponsorship Name", type: text }
+                    - { key: batch, label: "Batch No.", type: number }
+                    - { key: academicYear, label: "Academic Year", type: text }
+                    - { key: semester, label: "Semester", type: text }
+                    - { key: duration, label: "Duration", type: text }
+                    - { key: slots, label: "Slots", type: number }
+                    - { key: awarded, label: "Awarded", type: number }
+                    - { key: remaining, label: "Remaining", type: number }
+                    - { key: fundAllocation, label: "Fund Allocation", type: money }
+                    - { key: allowancePerStudent, label: "Allowance per Student", type: money }
+                    - { key: availability, label: "Availability", type: text }
+                  rows:
+                    - sponsorshipId: "7907b453-118d-11f1-a0c9-76d44c0b54a1"
+                      name: "Tulong Dunong"
+                      batch: 2
+                      academicYear: "2026-2027"
+                      semester: "1st Semester"
+                      duration: "2026-08-01 to 2027-05-31"
+                      slots: 10
+                      awarded: 4
+                      remaining: 6
+                      fundAllocation: 500000
+                      allowancePerStudent: 7500
+                      availability: "Available"
+                  totalCount: 1
+                  offset: 0
+                  limit: 50
+            application/pdf:
+              schema: { type: string, format: binary }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "400":
+          $ref: "#/components/responses/ReportError"
+
+  /reports/grantees:
+    get:
+      tags: ["Reports"]
+      summary: "Grantee list report (All / Active / Delisted / Graduated)"
+      description: >
+        Grantees ordered by sponsorship, batch, last name and first name. Columns depend on
+        `type`: `all` adds Status; `delisted` adds Remarks and Delisted On; `graduated` adds
+        Graduation Date. JSON returns one page of rows plus `groups`, the grantee count per
+        sponsorship + batch across all pages. PDF shows a header row per group; Excel keeps
+        rows flat and puts the group counts on a Summary sheet.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: type
+          in: query
+          required: false
+          description: "`all` = AWARDED + DELISTED + GRADUATED. `active` = AWARDED."
+          schema:
+            type: string
+            enum: [all, active, delisted, graduated]
+            default: all
+        - $ref: "#/components/parameters/SponsorshipIds"
+        - $ref: "#/components/parameters/AcademicYear"
+        - $ref: "#/components/parameters/Semester"
+        - $ref: "#/components/parameters/YearLevels"
+        - $ref: "#/components/parameters/Format"
+        - $ref: "#/components/parameters/Offset"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: "JSON report, or a PDF/XLSX download when `format` asks for one."
+          headers:
+            Content-Disposition:
+              $ref: "#/components/headers/ContentDisposition"
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        allOf:
+                          - $ref: "#/components/schemas/ReportPage"
+                          - type: object
+                            properties:
+                              rows:
+                                type: array
+                                items:
+                                  $ref: "#/components/schemas/GranteeRow"
+                              groups:
+                                type: array
+                                items:
+                                  $ref: "#/components/schemas/GroupCount"
+              example:
+                statusCode: 200
+                message: "Request Successfully Accepted!"
+                generatedAt: 1796333613674
+                data:
+                  title: "Delisted Grantees"
+                  filters:
+                    - "Sponsor: All"
+                    - "Academic Year: 2026-2027 (all terms) — covered during this period"
+                    - "Year Level: All"
+                    - "Year Level and GWA are the students' current values."
+                  columns:
+                    - { key: name, label: "Name of Grantee", type: text }
+                    - { key: sex, label: "Sex", type: text }
+                    - { key: course, label: "Course", type: text }
+                    - { key: yearLevel, label: "Year Level", type: number }
+                    - { key: batch, label: "Batch No.", type: number }
+                    - { key: sponsor, label: "Sponsor", type: text }
+                    - { key: statusRemarks, label: "Remarks", type: text }
+                    - { key: statusDate, label: "Delisted On", type: date }
+                  rows:
+                    - applicationId: "40de96e0-bd2a-11f1-b951-f4b520508eb0"
+                      studentId: "40a28201-bd2a-11f1-b951-f4b520508eb0"
+                      name: "Santos, Maria Lopez"
+                      sex: "Female"
+                      course: "BS Nursing"
+                      yearLevel: 2
+                      batch: 2
+                      sponsor: "Tulong Dunong"
+                      status: "Delisted"
+                      statusRemarks: "GWA below requirement"
+                      statusDate: "2026-10-05"
+                  groups:
+                    - { label: "Tulong Dunong · Batch 2", count: 1 }
+                  totalCount: 1
+                  offset: 0
+                  limit: 50
+            application/pdf:
+              schema: { type: string, format: binary }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "400":
+          $ref: "#/components/responses/ReportError"
+
+  /reports/adhoc/fields:
+    get:
+      tags: ["Reports"]
+      summary: "Ad hoc field catalogue for the caller's role"
+      description: >
+        The checklist the ad hoc report screen is built from. `fixedColumns` always appear
+        first in every ad hoc report and cannot be selected. `fields` lists only what the
+        caller may select: a sponsor gets the sponsor-visible subset. Display order is the
+        array order; `group` is the checklist section.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: "Success"
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        $ref: "#/components/schemas/AdhocFieldCatalogue"
+              example:
+                statusCode: 200
+                message: "Request Successfully Accepted!"
+                generatedAt: 1796333613674
+                data:
+                  fixedColumns:
+                    - { key: name, label: "Name of Grantee" }
+                    - { key: sponsorship, label: "Sponsor" }
+                    - { key: batch, label: "Batch No." }
+                    - { key: academicYear, label: "Academic Year" }
+                    - { key: semester, label: "Semester" }
+                    - { key: awardNumber, label: "Award No." }
+                    - { key: status, label: "Status" }
+                  fields:
+                    - { key: sex, label: "Sex", group: "Personal" }
+                    - { key: course, label: "Course", group: "Education" }
+                    - { key: gwa, label: "GWA", group: "Education" }
+                  maxPdfColumns: 12
+        "400":
+          $ref: "#/components/responses/ReportError"
+
+  /reports/adhoc:
+    post:
+      tags: ["Reports"]
+      summary: "Ad hoc report from selected fields"
+      description: >
+        Columns are Name, the six grant columns, then the selected `fields` in the order
+        given (duplicates ignored). Field keys come only from `GET /reports/adhoc/fields`;
+        unknown keys and keys the caller's role cannot see are rejected. Default order is
+        sponsorship, batch, last name, first name; `sort` orders by any fixed column or
+        selectable field instead, with empty values always last. A custom sort loads all
+        matching rows, so it is subject to the 5000-row limit even for JSON. PDF allows at
+        most 12 columns in total (7 fixed + 5 fields) and uses Legal landscape.
+        Paging (`offset`, `limit`) goes in the query string; everything else in the body.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Offset"
+        - $ref: "#/components/parameters/Limit"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdhocReportRequest"
+            example:
+              fields: ["sex", "course", "gwa", "permanentBarangay"]
+              type: "active"
+              sponsorshipIds: []
+              academicYear: "2026-2027"
+              semester: 1
+              yearLevels: [3, 4]
+              sort: "gwa:asc"
+              format: "json"
+      responses:
+        "200":
+          description: "JSON report, or a PDF/XLSX download when `format` asks for one."
+          headers:
+            Content-Disposition:
+              $ref: "#/components/headers/ContentDisposition"
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      data:
+                        allOf:
+                          - $ref: "#/components/schemas/ReportPage"
+                          - type: object
+                            properties:
+                              rows:
+                                type: array
+                                items:
+                                  $ref: "#/components/schemas/AdhocRow"
+              example:
+                statusCode: 200
+                message: "Request Successfully Accepted!"
+                generatedAt: 1796333613674
+                data:
+                  title: "Ad Hoc Report"
+                  filters:
+                    - "Sponsor: All"
+                    - "Academic Year: 2026-2027, 1st Semester — covered during this period"
+                    - "Year Level: 3, 4 (students without a year level are excluded)"
+                    - "Grantees: Active"
+                    - "Year Level and GWA are the students' current values."
+                  columns:
+                    - { key: name, label: "Name of Grantee", type: text }
+                    - { key: sponsorship, label: "Sponsor", type: text }
+                    - { key: batch, label: "Batch No.", type: number }
+                    - { key: academicYear, label: "Academic Year", type: text }
+                    - { key: semester, label: "Semester", type: text }
+                    - { key: awardNumber, label: "Award No.", type: text }
+                    - { key: status, label: "Status", type: text }
+                    - { key: sex, label: "Sex", type: text }
+                    - { key: course, label: "Course", type: text }
+                    - { key: gwa, label: "GWA", type: number }
+                    - { key: permanentBarangay, label: "Permanent Address Barangay", type: text }
+                  rows:
+                    - applicationId: "40de96e0-bd2a-11f1-b951-f4b520508eb0"
+                      studentId: "40a28201-bd2a-11f1-b951-f4b520508eb0"
+                      name: "Santos, Maria Lopez"
+                      sponsorship: "Tulong Dunong"
+                      batch: 2
+                      academicYear: "2026-2027"
+                      semester: "1st Semester"
+                      awardNumber: "AWD-0001"
+                      status: "Active"
+                      sex: "Female"
+                      course: "BS Nursing"
+                      gwa: 1.5
+                      permanentBarangay: "Carmen"
+                  totalCount: 1
+                  offset: 0
+                  limit: 50
+            application/pdf:
+              schema: { type: string, format: binary }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "400":
+          $ref: "#/components/responses/ReportError"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    SponsorshipIds:
+      name: sponsorship_ids
+      in: query
+      required: false
+      description: >
+        Comma-separated sponsorship UUIDs. A sponsor naming a sponsorship they do not own is
+        refused. Unknown IDs (admin/coordinator) simply match nothing.
+      schema:
+        type: string
+      example: "7907b453-118d-11f1-a0c9-76d44c0b54a1,e895476f-34c5-11f1-8dd9-9259ef2f1da6"
+    AcademicYear:
+      name: academic_year
+      in: query
+      required: false
+      description: "`YYYY-YYYY` with end = start + 1. Must match at least one academic year."
+      schema:
+        type: string
+        pattern: '^\d{4}-\d{4}$'
+      example: "2026-2027"
+    Semester:
+      name: semester
+      in: query
+      required: false
+      description: "1 = 1st Semester, 2 = 2nd Semester, 3 = Summer. Requires `academic_year`."
+      schema:
+        type: integer
+        enum: [1, 2, 3]
+    YearLevels:
+      name: year_levels
+      in: query
+      required: false
+      description: >
+        Comma-separated college year levels, 1–5. When set, students with no year level are
+        excluded.
+      schema:
+        type: string
+      example: "3,4"
+    Format:
+      name: format
+      in: query
+      required: false
+      schema:
+        type: string
+        enum: [json, pdf, xlsx]
+        default: json
+    Offset:
+      name: offset
+      in: query
+      required: false
+      description: "JSON only. Ignored for exports, which include every matching row."
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: "JSON only. Clamped to 1–500."
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 50
+
+  headers:
+    ContentDisposition:
+      description: >
+        Present on PDF/XLSX downloads only, e.g.
+        `attachment; filename="grantees-delisted-2026-12-04.pdf"`. Files are named
+        `available-sponsors-`, `grantees-<type>-` or `adhoc-report-` plus today's date (Manila).
+      schema:
+        type: string
+
+  schemas:
+    SuccessEnvelope:
+      type: object
+      properties:
+        statusCode:
+          type: integer
+          example: 200
+        message:
+          type: string
+          example: "Request Successfully Accepted!"
+        generatedAt:
+          type: integer
+          description: "Epoch milliseconds."
+
+    ReportColumn:
+      type: object
+      properties:
+        key:
+          type: string
+          description: "Key of this column's value in each row."
+        label:
+          type: string
+          description: "Header text, as printed in the PDF/Excel export."
+        type:
+          type: string
+          enum: [text, number, money, date]
+          description: "`date` values are YYYY-MM-DD strings; `money` values are plain numbers."
+
+    ReportPage:
+      type: object
+      properties:
+        title:
+          type: string
+        filters:
+          type: array
+          description: "The filters applied, as printed in the report header."
+          items:
+            type: string
+        columns:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReportColumn"
+        rows:
+          type: array
+          items:
+            type: object
+        totalCount:
+          type: integer
+          description: "Rows matching the filters across all pages."
+        offset:
+          type: integer
+        limit:
+          type: integer
+
+    GroupCount:
+      type: object
+      properties:
+        label:
+          type: string
+          example: "Tulong Dunong · Batch 2"
+        count:
+          type: integer
+
+    SponsorRow:
+      type: object
+      properties:
+        sponsorshipId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        batch:
+          type: integer
+        academicYear:
+          type: string
+          nullable: true
+          example: "2026-2027"
+        semester:
+          type: string
+          nullable: true
+          example: "1st Semester"
+        duration:
+          type: string
+          example: "2026-08-01 to 2027-05-31"
+        slots:
+          type: integer
+        awarded:
+          type: integer
+        remaining:
+          type: integer
+        fundAllocation:
+          type: number
+          nullable: true
+        allowancePerStudent:
+          type: number
+          nullable: true
+          description: "Null for sponsorships created before this field existed."
+        availability:
+          type: string
+          enum: [Available, Full]
+
+    GranteeRow:
+      type: object
+      description: "Every row carries all keys; `columns` says which to show for the chosen type."
+      properties:
+        applicationId:
+          type: string
+          format: uuid
+        studentId:
+          type: string
+          format: uuid
+          nullable: true
+          description: "For linking to the student profile."
+        name:
+          type: string
+          description: "'Last, First Middle Ext'."
+        sex:
+          type: string
+          nullable: true
+        course:
+          type: string
+          nullable: true
+        yearLevel:
+          type: integer
+          nullable: true
+        batch:
+          type: integer
+          nullable: true
+        sponsor:
+          type: string
+          nullable: true
+          description: "Sponsorship name."
+        status:
+          type: string
+          enum: [Active, Delisted, Graduated]
+        statusRemarks:
+          type: string
+          nullable: true
+          description: "Remarks given when delisting or graduating."
+        statusDate:
+          type: string
+          format: date
+          nullable: true
+          description: "Delisting date, or graduation date for graduated grantees."
+
+    AdhocRow:
+      type: object
+      description: >
+        `applicationId`, `studentId`, Name and the six grant columns, plus one key per selected
+        field. Values are strings, numbers or null; `Yes`/`No` for the special categories.
+      properties:
+        applicationId:
+          type: string
+          format: uuid
+        studentId:
+          type: string
+          format: uuid
+          nullable: true
+        name:
+          type: string
+        sponsorship:
+          type: string
+          nullable: true
+        batch:
+          type: integer
+          nullable: true
+        academicYear:
+          type: string
+          nullable: true
+        semester:
+          type: string
+          nullable: true
+        awardNumber:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [Active, Delisted, Graduated]
+      additionalProperties:
+        nullable: true
+        oneOf:
+          - type: string
+          - type: number
+
+    AdhocFieldCatalogue:
+      type: object
+      properties:
+        fixedColumns:
+          type: array
+          items:
+            type: object
+            properties:
+              key: { type: string }
+              label: { type: string }
+        fields:
+          type: array
+          description: >
+            Selectable fields for the caller's role. Keys for admins/coordinators:
+            Personal: lastName, firstName, middleName, extensionName, sex, birthdate, age,
+            placeOfBirth, height, weight, email, mobileNumber.
+            Special Categories: isSoloParent, isChildOfSoloParent, isIndigenousPeople,
+            indigenousGroup, isSped, isPwd.
+            Permanent/Current Address: permanentStreet, permanentBarangay, permanentCityMun,
+            permanentProvince, permanentRegion, permanentZipCode (and the same with `current`).
+            Education: collegeSchool, course, yearLevel, gwa, collegeAwardHonor,
+            collegeOrganization, g12SchoolName, g12AcademicStrand, g12ProgramName,
+            g12AwardHonor, g12YearOfGraduation.
+            Father/Mother/Guardian: fatherName, fatherOccupation, fatherIncome, fatherMobile
+            (and the same with `mother` and `guardian`).
+            Family: numberOfSiblings, combinedFamilyIncome.
+            Emergency Contact: emergencyContactName, emergencyContactNumber,
+            emergencyContactRelationship.
+            Lifecycle: statusRemarks, statusDate.
+            Sponsors get only: the name parts, sex, the Education group and the Lifecycle group.
+          items:
+            type: object
+            properties:
+              key: { type: string }
+              label: { type: string }
+              group: { type: string }
+        maxPdfColumns:
+          type: integer
+          example: 12
+
+    AdhocReportRequest:
+      type: object
+      required:
+        - fields
+      properties:
+        fields:
+          type: array
+          minItems: 1
+          description: "Keys from `GET /reports/adhoc/fields`, in the column order wanted."
+          items:
+            type: string
+        type:
+          type: string
+          enum: [all, active, delisted, graduated]
+          default: all
+        sponsorshipIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        academicYear:
+          type: string
+          pattern: '^\d{4}-\d{4}$'
+          example: "2026-2027"
+        semester:
+          type: integer
+          enum: [1, 2, 3]
+          description: "Requires academicYear."
+        yearLevels:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            maximum: 5
+        sort:
+          type: string
+          pattern: '^[A-Za-z0-9]+:(asc|desc)$'
+          example: "gwa:desc"
+          description: "A fixed column key or a field key the caller may select."
+        format:
+          type: string
+          enum: [json, pdf, xlsx]
+          default: json
+
+    ErrorEnvelope:
+      type: object
+      properties:
+        errorMessage:
+          type: string
+          enum: [INVALID-REQUEST, FORBIDDEN]
+        description:
+          type: string
+        generatedAt:
+          type: integer
+        errorDetails:
+          description: >
+            A message string for service errors and refusals, or the express-validator
+            result (`{ errors: [{ msg, path, location, value }] }`) for malformed input.
+          oneOf:
+            - type: string
+            - type: object
+              properties:
+                errors:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      msg: { type: string }
+                      path: { type: string }
+                      location: { type: string }
+                      value: {}
+
+  responses:
+    ReportError:
+      description: >
+        All failures are `400`. A missing, invalid or expired token gives
+        `errorMessage: FORBIDDEN` with `errorDetails: "Invalid API Token"`; a role without
+        report access gives `FORBIDDEN` with `"Access denied"`. Everything else is
+        `INVALID-REQUEST` with one of these messages:
+
+        - Format must be json, pdf or xlsx
+
+        - Grantee type must be all, active, delisted or graduated
+
+        - Availability must be available or full
+
+        - Academic year must be in YYYY-YYYY format, for example 2026-2027
+
+        - No academic year matches the selected academic year and semester
+
+        - Semester must be 1 (1st Semester), 2 (2nd Semester) or 3 (Summer)
+
+        - An academic year is required when filtering by semester
+
+        - Year levels must be whole numbers from 1 to 5
+
+        - Sponsorship IDs must be valid UUIDs
+
+        - You can only report on your own sponsorships
+
+        - Select at least one field for the ad hoc report
+
+        - "Unknown report field: <key>"
+
+        - "You are not allowed to include this report field: <key>"
+
+        - Sort must be in the form <field>:asc or <field>:desc using a selectable field
+
+        - PDF reports can have at most 12 columns. Choose fewer fields or export to Excel (xlsx)
+
+        - This export has more than 5000 rows. Narrow the filters and try again
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+          examples:
+            serviceError:
+              value:
+                errorMessage: "INVALID-REQUEST"
+                description: "Request is not well-formed, syntactically incorrect, or violates schema."
+                generatedAt: 1796333613695
+                errorDetails: "You can only report on your own sponsorships"
+            forbiddenRole:
+              value:
+                errorMessage: "FORBIDDEN"
+                description: "The resource requested is forbidden for your API Key."
+                generatedAt: 1796333613688
+                errorDetails: "Access denied"
