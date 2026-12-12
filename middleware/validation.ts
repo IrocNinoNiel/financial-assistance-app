@@ -10,7 +10,7 @@ import { checkBarangayExist, checkCityMunExist, checkProvinceExist, checkRegionE
 import { checkIfNotSponsor, doesUserExist } from "../user/service";
 import { checkIfInvalidSchoolId, checkSchoolExist, checkSchoolNameExist } from "../school/service";
 import { checkAcademicYearId, checkExistingAcademicYear } from "../academicYear/service";
-import { checkBatch, checkCriterionCategoryId, checkIfSponsorshipExist, checkSponsorshipCriterionCategoryId, checkSponsorshipId, doesStudentAlreadyApplied, isSponsorshipOpen } from "../sponsorship/service";
+import { checkBatch, checkCriterionCategoryId, checkIfSponsorshipExist, checkSponsorshipCriterionCategoryId, checkSponsorshipId, doesStudentAlreadyApplied, isSponsorshipOpen, checkEligibility } from "../sponsorship/service";
 import { checkIfInvalidFileTypeId, doesFileExist } from "../file/service";
 import { doesAnnExist, doesAnnExistGet, getAnnouncementSponsorshipId } from "../announcement/service";
 import { findIfExists } from "../schedule/service";
@@ -182,6 +182,15 @@ const siblingValidation = [
   body('siblings.*.ownHouse').isBoolean().withMessage(VALIDATION_MESSAGES.SIBLING_OWN_HOUSE_INVALID).toBoolean(),
 ];
 
+/** "Do you have a scholarship from outside FINAS?" — optional on save, a name is required with "yes". */
+const externalScholarshipValidation = [
+  body('hasExternalScholarship').optional({ nullable: true }).isBoolean().withMessage(VALIDATION_MESSAGES.EXTERNAL_SCHOLARSHIP_INVALID).toBoolean(),
+  body('externalScholarshipName')
+    .if(body('hasExternalScholarship').custom((v) => v === true || v === 'true'))
+    .trim().notEmpty().withMessage(VALIDATION_MESSAGES.EXTERNAL_SCHOLARSHIP_NAME_REQUIRED)
+    .isLength({ max: 255 }).withMessage(VALIDATION_MESSAGES.EXTERNAL_SCHOLARSHIP_NAME_REQUIRED),
+];
+
 export const validateStudentRegisterInput = [
   ...registerUserCommonValidation,
     validateErrors
@@ -260,7 +269,8 @@ const commonValidationMiddleware = [
   body('guardianMobileNumber').optional({ nullable: true, checkFalsy: true }).isString().withMessage(VALIDATION_MESSAGES.GUARDIAN_MOBILE_NUMBER_INVALID),
 
   // Siblings
-  ...siblingValidation
+  ...siblingValidation,
+  ...externalScholarshipValidation
 ]
 
 
@@ -379,6 +389,7 @@ export const validateUpdateStudent = [
         return true;
     }),
   ...siblingValidation,
+  ...externalScholarshipValidation,
   ...commonValidationMiddleware,
   validateErrors
 ];
@@ -394,6 +405,7 @@ export const validateStudentRegistration = [
     }
   }),
   ...siblingValidation,
+  ...externalScholarshipValidation,
   ...commonValidationMiddleware,
   validateErrors
 ];
@@ -701,19 +713,14 @@ export const validateApplyScholarship = [
         return Promise.reject(VALIDATION_MESSAGES.SPONSORSHIP_ID_NOT_FOUND);
       }
   }),
+  // Same rules the grants list shows: open, school, scholarship declaration and existing
+  // scholarship, already applied. Skipped when either id already failed above.
   body("sponsorshipId")
-    .custom(async (sponsorshipId) => {
-      if (!(await isSponsorshipOpen(sponsorshipId))) {
-        return Promise.reject(VALIDATION_MESSAGES.SPONSORSHIP_NOT_OPEN);
-      }
-  }),
-  body("studentId")
-    .custom(async (studentId, { req }) => {
-
-      const { sponsorshipId } = req.body;
-      const studentAlreadyApplied = await doesStudentAlreadyApplied( studentId, sponsorshipId );
-      if (studentAlreadyApplied) {
-        return Promise.reject(VALIDATION_MESSAGES.STUDENT_ALREADY_APPLIED);
+    .custom(async (sponsorshipId, { req }) => {
+      if (!validationResult(req).isEmpty()) return true;
+      const { eligible, ineligibleReasons } = await checkEligibility(req.body.studentId, sponsorshipId);
+      if (!eligible) {
+        return Promise.reject(ineligibleReasons.map((r) => r.message).join('; '));
       }
   }),
   validateErrors
@@ -724,6 +731,7 @@ export const validateSponsorship =  [
   // validation and then reaches Prisma, which rejects a String for an Int column and
   // surfaces as an opaque 400. Coerce here so the numeric contract holds end to end.
   body("batchNumber").isInt().withMessage(VALIDATION_MESSAGES.SPONSORSHIP_BATCH_NUMBER_REQUIRED).toInt(),
+  body("allowExistingScholarship").optional({ nullable: true }).isBoolean().withMessage(VALIDATION_MESSAGES.SPONSORSHIP_ALLOW_EXISTING_INVALID).toBoolean(),
   body("durationFrom").isISO8601().withMessage(VALIDATION_MESSAGES.SPONSORSHIP_DURATION_FROM_REQUIRED),
   body("limit").isInt({min: 1}).withMessage(VALIDATION_MESSAGES.SPONSORSHIP_LIMIT_REQUIRED).toInt(),
   body("slot").isInt({min: 1}).withMessage(VALIDATION_MESSAGES.SPONSORSHIP_SLOT_REQUIRED).toInt(),

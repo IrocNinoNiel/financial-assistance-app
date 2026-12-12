@@ -67,6 +67,8 @@ export interface SponsorshipRequest {
   allowancePerStudent: number,
   sponsorshipSchool: string[],
   sponsorshipRequirements: string[],
+  /** Optional on input; defaults to true (students with a scholarship may apply). */
+  allowExistingScholarship?: boolean,
 }
 export interface ApplySponsorshipRequest {
   sponsorshipId: string,
@@ -101,6 +103,7 @@ export interface SponsorshipResponse {
   fundAllocation: number,
   allowancePerStudent: number | null,
   status: string,
+  allowExistingScholarship: boolean;
   studentCount: number,
   sponsorshipSchool: any[],
   sponsorshipRequirements: any[],
@@ -279,6 +282,8 @@ export interface StudentRequest {
   indigenousGroup?: string;
   isSped?: boolean;
   isPwd?: boolean;
+  hasExternalScholarship?: boolean | null;
+  externalScholarshipName?: string | null;
   emergencyContactName?: string;
   emergencyContactNumber?: string;
   emergencyContactRelationship?: string;
@@ -399,6 +404,8 @@ export interface StudentListResponse {
   indigenousGroup?: string;
   isSped: boolean;
   isPwd: boolean;
+  hasExternalScholarship: boolean | null;
+  externalScholarshipName: string | null;
   emergencyContactName: string;
   emergencyContactNumber: string;
   emergencyContactRelationship?: string;

@@ -133,6 +133,12 @@ describe('GET /api/v1/sponsorships/coordinator filters', () => {
 });
 
 describe('apply requires an open sponsorship', () => {
+  // A student who has answered the outside-scholarship question, so only openness is under test.
+  beforeEach(() => {
+    __mockPrisma.student.findFirst.mockResolvedValue({ college_school_id: null, has_external_scholarship: false });
+    __mockPrisma.sponsorshipApplication.findMany.mockResolvedValue([]);
+  });
+
   const applyReq = () => ({ body: { studentId: USER_ID, sponsorshipId: SPONSORSHIP_ID }, params: {}, query: {}, headers: {}, cookies: {} });
 
   it('refuses a sponsorship that is not open', async () => {

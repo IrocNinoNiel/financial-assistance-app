@@ -286,8 +286,10 @@ export const getAllPublicSponsorshipRepo = async (
   params: QueryParams
 ): Promise<{ data: any[]; total: number }> => {
 
+  // The public "Available Grants" page lists only sponsorships accepting applications.
   const whereCondition: any = {
     record_status: RecordStatus.ACTIVE,
+    id: { in: await findOpenSponsorshipIdsRepo(prisma) },
   };
 
   if (params.search && params.search !== "") {
@@ -1061,5 +1063,27 @@ export const updateSponsorshipStatusRepo = async (
     where: { id: uuidToBinary(sponsorshipId) },
     data: { status, updated_by: uuidToBinary(userId) },
     select: { id: true, status: true },
+  });
+};
+
+/** What the eligibility check needs to know about a student: school, declaration, applications. */
+export const getEligibilityStudentRepo = async (studentId: string, prisma: any) => {
+  const [student, applications] = await Promise.all([
+    prisma.student.findFirst({
+      where: { id: uuidToBinary(studentId), record_status: RecordStatus.ACTIVE },
+      select: { college_school_id: true, has_external_scholarship: true },
+    }),
+    prisma.sponsorshipApplication.findMany({
+      where: { student_id: uuidToBinary(studentId), record_status: RecordStatus.ACTIVE },
+      select: { sponsorship_id: true, application_status: true },
+    }),
+  ]);
+  return { student, applications };
+};
+
+export const getEligibilitySponsorshipRepo = async (sponsorshipId: string, prisma: any) => {
+  return await prisma.sponsorship.findFirst({
+    where: { id: uuidToBinary(sponsorshipId), record_status: RecordStatus.ACTIVE },
+    select: { id: true, allow_existing_scholarship: true, schools: { select: { school_id: true } } },
   });
 };

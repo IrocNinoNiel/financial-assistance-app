@@ -137,7 +137,8 @@ import {
   UpdateStudentStatusRequest,
 } from "../utils/types";
 import { getStudentCollegeSchoolRepo } from "../student/repository";
-import { findOpenSponsorshipIdsRepo, updateSponsorshipStatusRepo } from "./repository";
+import { findOpenSponsorshipIdsRepo, getEligibilitySponsorshipRepo, getEligibilityStudentRepo, updateSponsorshipStatusRepo } from "./repository";
+import { Eligibility, EligibilityStudent, evaluateEligibility } from "./eligibility";
 import { sponsorship_status } from "@prisma/client";
 import { getAllFileOfStudent, getBulkFileOfStudents } from "../file/service";
 import { countApplicantsAlreadyApproved, getSponsorshipLimit } from "../user/repository";
@@ -332,10 +333,8 @@ export const updateSponsorship = async (
   const userId = userDetails.userId;
 
   return await prisma.$transaction(async (prisma) => {
-    const data: Prisma.sponsorshipUncheckedCreateInput = toSponsorshipModel(
-      payload,
-      userId
-    );
+    // Status is changed only through PATCH .../status: editing must not reopen a closed sponsorship.
+    const { status, ...data } = toSponsorshipModel(payload, userId);
     await updateSponsorshipRepo(sponsorshipId, data, prisma);
 
     // delete school and requirements inside that sponsor
@@ -424,35 +423,59 @@ export const getAllSponsorship = async (
   return result;
 };
 
+/**
+ * Every sponsorship accepting applications, each marked with whether this student may apply and,
+ * if not, why (school, profile, existing scholarship, already applied). Nothing is hidden, so a
+ * student always sees what to do next.
+ */
 export const getAllAvailableSponsorship = async (
   studentId: string,
   params: QueryParams
-): Promise<SponsorshipResponse[]> => {
-  const studentCollegeSchoolID = await getStudentCollegeSchoolRepo(studentId);
+): Promise<(SponsorshipResponse & Eligibility)[]> => {
+  const [student, openIds] = await Promise.all([
+    loadEligibilityStudent(studentId),
+    findOpenSponsorshipIdsRepo(prisma),
+  ]);
 
-  // A sponsorship with no schools attached applies to ALL schools, so it is visible to every
-  // student (even one without a college school set). A student with a college school also sees
-  // sponsorships scoped to that school.
-  const orClauses: any[] = [{ schools: { none: {} } }];
-  if (studentCollegeSchoolID) {
-    orClauses.push({
-      schools: {
-        some: {
-          school_id: {
-            equals: uuidToBinary(studentCollegeSchoolID),
-          },
-        },
-      },
-    });
-  }
-
-  const whereCondition: any = {
-    record_status: RecordStatus.ACTIVE,
-    OR: orClauses,
-  };
-
+  const whereCondition: any = { record_status: RecordStatus.ACTIVE, id: { in: openIds } };
   const data = await getAllSponsorshipRepo(whereCondition, prisma, params);
-  return data.map((item) => toSponsorshipResponse(item));
+
+  return data.map((item) => ({
+    ...toSponsorshipResponse(item),
+    ...evaluateEligibility(student, {
+      id: binaryToUuid(item.id),
+      isOpen: true,
+      schoolIds: (item.schools ?? []).map((s: any) => binaryToUuid(s.school_id)),
+      allowExistingScholarship: item.allow_existing_scholarship ?? true,
+    }),
+  }));
+};
+
+const loadEligibilityStudent = async (studentId: string): Promise<EligibilityStudent> => {
+  const { student, applications } = await getEligibilityStudentRepo(studentId, prisma);
+  return {
+    collegeSchoolId: student?.college_school_id ? binaryToUuid(student.college_school_id) : null,
+    hasExternalScholarship: student?.has_external_scholarship ?? null,
+    applications: (applications ?? []).map((a: any) => ({
+      sponsorshipId: binaryToUuid(a.sponsorship_id),
+      status: a.application_status,
+    })),
+  };
+};
+
+/** The same eligibility rules the grants list shows, for one student and one sponsorship. */
+export const checkEligibility = async (studentId: string, sponsorshipId: string): Promise<Eligibility> => {
+  const [student, sponsorship, isOpen] = await Promise.all([
+    loadEligibilityStudent(studentId),
+    getEligibilitySponsorshipRepo(sponsorshipId, prisma),
+    isSponsorshipOpen(sponsorshipId),
+  ]);
+  return evaluateEligibility(student, {
+    id: sponsorshipId,
+    isOpen: isOpen && !!sponsorship,
+    schoolIds: (sponsorship?.schools ?? []).map((s: any) => binaryToUuid(s.school_id)),
+    allowExistingScholarship: sponsorship?.allow_existing_scholarship ?? true,
+  });
 };
 
 export const getAllPublicSponsorship = async (

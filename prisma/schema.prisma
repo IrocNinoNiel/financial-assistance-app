@@ -182,6 +182,10 @@ model student {
   guardian_income        Float?  @db.Float
   guardian_mobile_number String? @db.VarChar(15)
 
+  // Declared scholarship from outside FINAS. NULL = not answered yet (required before applying).
+  has_external_scholarship  Boolean?
+  external_scholarship_name String?  @db.VarChar(255)
+
   number_of_siblings Int?
   gwa                Float?      @db.Float
   created_at         DateTime? @default(now()) @db.Timestamp(0)
@@ -381,6 +385,9 @@ model sponsorship {
   allowance_per_student Decimal?
   // OPEN = accepting applications (while slots remain), CLOSED, COMPLETED. Set by the coordinator.
   status           sponsorship_status @default(OPEN)
+  // When false, students who already hold a scholarship (AWARDED in another FINAS
+  // sponsorship, or a declared outside scholarship) cannot apply. Set by the coordinator.
+  allow_existing_scholarship Boolean @default(true)
   record_status    Boolean  @default(true)
   created_at       DateTime @default(now())
   updated_at       DateTime @updatedAt

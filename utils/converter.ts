@@ -76,6 +76,12 @@ export function convertStudentResponseToStudent(response: StudentRequest, userId
     indigenous_group: response.indigenousGroup,
     is_sped: response.isSped,
     is_pwd: response.isPwd,
+    has_external_scholarship: response.hasExternalScholarship,
+    // A name only makes sense alongside a "yes"; clear it on "no".
+    external_scholarship_name:
+      response.hasExternalScholarship === undefined ? undefined
+      : response.hasExternalScholarship ? response.externalScholarshipName?.trim() || null
+      : null,
     emergency_contact_name: response.emergencyContactName,
     emergency_contact_number: response.emergencyContactNumber,
     emergency_contact_relationship: response.emergencyContactRelationship,
@@ -233,6 +239,8 @@ export function toStudentResponse(item: any ): StudentListResponse {
     indigenousGroup: item.indigenous_group || undefined,
     isSped: item.is_sped,
     isPwd: item.is_pwd,
+    hasExternalScholarship: item.has_external_scholarship ?? null,
+    externalScholarshipName: item.external_scholarship_name ?? null,
     emergencyContactName: item.emergency_contact_name,
     emergencyContactNumber: item.emergency_contact_number,
     emergencyContactRelationship: item.emergency_contact_relationship,
@@ -390,6 +398,7 @@ export function toSponsorshipModel( payload: SponsorshipRequest, userId:string):
     fund_allocation: payload.fundAllocation,
     allowance_per_student: payload.allowancePerStudent,
     status: sponsorship_status.OPEN,
+    allow_existing_scholarship: payload.allowExistingScholarship ?? true,
     updated_at:  new Date,
     created_by: uuidToBinary(userId),
     updated_by: uuidToBinary(userId),
@@ -495,6 +504,7 @@ export function toSponsorshipResponse( payload: any, pairwise: any[] = [] ): Spo
     fundAllocation: payload.fund_allocation,
     allowancePerStudent: payload.allowance_per_student ?? null,
     status: payload.status,
+    allowExistingScholarship: payload.allow_existing_scholarship ?? true,
     studentCount: payload._count?.sponsorshipApplication ?? 0,
     sponsorshipSchool: (payload.schools ?? []).map(item => ({
       schoolId: binaryToUuid(item.school_id),
