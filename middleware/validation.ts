@@ -2,6 +2,7 @@ import { ACADEMIC_STRANDS, APPLICATION_STAGE, APPLICATION_STATUS, AuthPayload, A
 import { NextFunction, Request, RequestHandler, Response } from "express";
 import ResponseHandler from "../response/response";
 import { validationResult, body, param } from "express-validator";
+import { siblings_sibling_status } from "@prisma/client";
 import { checkEmailExists, checkRole, checkUsernameExists, getUserRole } from "../authentication/service";
 import { doesStudentExist, getOneStudent, getOneStudentUsingUserId, isEmailTakenByAnotherStudent } from "../student/service";
 import { query } from "express-validator";
@@ -164,6 +165,23 @@ export const validateUpdateUserInput = [
     validateErrors
 ];
 
+/**
+ * Sibling rows: the list is optional, but every field of a row that is sent is required, because
+ * the `siblings` columns are NOT NULL. Age is not validated; it is derived from the birthdate.
+ * Shared by student registration and profile update, so both reject bad rows with a readable
+ * message instead of a database error.
+ */
+const siblingValidation = [
+  body('siblings').optional({ nullable: true }).isArray().withMessage(VALIDATION_MESSAGES.SIBLINGS_REQUIRED),
+  body('siblings.*.name').trim().notEmpty().withMessage(VALIDATION_MESSAGES.SIBLING_NAME_REQUIRED),
+  body('siblings.*.birthdate')
+    .isISO8601({ strict: true }).withMessage(VALIDATION_MESSAGES.SIBLING_BIRTHDATE_INVALID)
+    .custom((value) => new Date(value) <= new Date()).withMessage(VALIDATION_MESSAGES.SIBLING_BIRTHDATE_INVALID),
+  body('siblings.*.status').isIn(Object.values(siblings_sibling_status)).withMessage(VALIDATION_MESSAGES.SIBLING_STATUS_REQUIRED),
+  body('siblings.*.livingWithParents').isBoolean().withMessage(VALIDATION_MESSAGES.SIBLING_LIVING_WITH_PARENTS_INVALID).toBoolean(),
+  body('siblings.*.ownHouse').isBoolean().withMessage(VALIDATION_MESSAGES.SIBLING_OWN_HOUSE_INVALID).toBoolean(),
+];
+
 export const validateStudentRegisterInput = [
   ...registerUserCommonValidation,
     validateErrors
@@ -242,13 +260,7 @@ const commonValidationMiddleware = [
   body('guardianMobileNumber').optional({ nullable: true, checkFalsy: true }).isString().withMessage(VALIDATION_MESSAGES.GUARDIAN_MOBILE_NUMBER_INVALID),
 
   // Siblings
-  body('siblings').isArray().optional({ nullable: true, checkFalsy: true }).withMessage(VALIDATION_MESSAGES.SIBLINGS_REQUIRED),
-  body('siblings.*.name').optional({ nullable: true, checkFalsy: true }).isString().withMessage(VALIDATION_MESSAGES.SIBLING_NAME_REQUIRED),
-  body('siblings.*.birthdate').optional({ nullable: true, checkFalsy: true }).isDate().withMessage(VALIDATION_MESSAGES.SIBLING_BIRTHDATE_INVALID),
-  body('siblings.*.age').optional({ nullable: true, checkFalsy: true }).isInt({ min: 0 }).withMessage(VALIDATION_MESSAGES.SIBLING_AGE_INVALID),
-  body('siblings.*.status').optional({ nullable: true, checkFalsy: true }).isString().withMessage(VALIDATION_MESSAGES.SIBLING_STATUS_REQUIRED),
-  body('siblings.*.livingWithParents').optional({ nullable: true, checkFalsy: true }).isBoolean().withMessage(VALIDATION_MESSAGES.SIBLING_LIVING_WITH_PARENTS_INVALID),
-  body('siblings.*.ownHouse').optional({ nullable: true, checkFalsy: true }).isBoolean().withMessage(VALIDATION_MESSAGES.SIBLING_OWN_HOUSE_INVALID)
+  ...siblingValidation
 ]
 
 
@@ -366,6 +378,7 @@ export const validateUpdateStudent = [
         }
         return true;
     }),
+  ...siblingValidation,
   ...commonValidationMiddleware,
   validateErrors
 ];
@@ -380,6 +393,7 @@ export const validateStudentRegistration = [
       return Promise.reject(VALIDATION_MESSAGES.EMAIL_IN_USE);
     }
   }),
+  ...siblingValidation,
   ...commonValidationMiddleware,
   validateErrors
 ];

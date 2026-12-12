@@ -119,6 +119,11 @@ export const downloadResource = async (resourceId: string): Promise<resource | n
     return resource;
 };
 
+/** Returns the stored resource for inline viewing, without counting it as a download. */
+export const getResourceFile = async (resourceId: string): Promise<resource | null> => {
+    return await getOneResourceRepo(resourceId, prisma);
+};
+
 export const doesResourceExist = async (resourceId: string): Promise<boolean> => {
     return await doesResourceExistRepo(resourceId, prisma);
 };

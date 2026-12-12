@@ -2,6 +2,8 @@ import { announcement, Prisma, PrismaClient } from "@prisma/client";
 import { AnnouncementData, AnnouncementDataMinimal, AnnouncementPayloadString, binaryToUuid, extractUserFromToken, FlattenedAnnouncementData, FlattenedAnnouncementDataMinimal, PaginatedPublicAnnouncementResponse, QueryParams } from "../utils";
 import { toAnnouncementLocationModel, toAnnouncementMinimalResponse, toAnnouncementModel, toAnnouncementResponse, toUploadedFileModel } from "../utils/converter";
 import { createAnnouncementFileRepo, createAnnouncementLocationRepo, createAnnouncementRepo, deleteAllFilesNotUsed, deleteAllUnusedLocation, deleteAnnouncementRepo, deleteFilesNotUsed, deleteLocationsNotUsed, doesAnnExistGetRepo, doesAnnExistRepo, getAllAnnouncementData, getAllPublicAnnouncementData, getExistingFiles, getExistingLocations, getOneAnnouncementData, updateAnnouncementFiles, updateAnnouncementLocations, updateAnnouncementRepo } from './repository';
+import { getUserRole } from "../authentication/service";
+import { getOneStudentUsingUserIdRepo } from "../student/repository";
 
 
 const prisma = new PrismaClient({
@@ -116,6 +118,16 @@ export const getAllAnnouncement = async ( params: QueryParams, authHeader: strin
     const userDetails = extractUserFromToken(authHeader);
     const userId = userDetails.userId;
 
-    const data: AnnouncementDataMinimal[] =  await getAllAnnouncementData( params, prisma, userId );
+    // Students only ever see announcements for their own municipalities (permanent or current
+    // address), derived here rather than trusted from the client's `mine`/`cityMunId`.
+    let studentCityMunIds: number[] | null = null;
+    if ((await getUserRole(userId)) === 'student') {
+        const student = await getOneStudentUsingUserIdRepo(userId);
+        studentCityMunIds = [student?.permanent_citymun_id, student?.current_citymun_id]
+            .filter((id): id is number => typeof id === 'number');
+        studentCityMunIds = [...new Set(studentCityMunIds)];
+    }
+
+    const data: AnnouncementDataMinimal[] =  await getAllAnnouncementData( params, prisma, userId, studentCityMunIds );
     return data.map( (e: AnnouncementDataMinimal) => toAnnouncementMinimalResponse( e ));
 }

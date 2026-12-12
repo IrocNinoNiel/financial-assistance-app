@@ -120,6 +120,16 @@ export function convertToStudentUser(response: any): PartialStudentUser {
 
 
 
+/** Whole years between `birthdate` and `today`. */
+export function ageOn(birthdate: Date, today: Date): number {
+  let age = today.getFullYear() - birthdate.getFullYear();
+  const hadBirthday =
+    today.getMonth() > birthdate.getMonth() ||
+    (today.getMonth() === birthdate.getMonth() && today.getDate() >= birthdate.getDate());
+  if (!hadBirthday) age -= 1;
+  return Math.max(age, 0);
+}
+
 export function convertToSiblingData(
   studentId: string, 
   siblingRequests?: SiblingRequest[]
@@ -132,8 +142,9 @@ export function convertToSiblingData(
   return siblingRequests.map(sibling => ({
     student_id: uuidToBinary(studentId),
     sibling_name: sibling.name,
-    sibling_bdate: sibling.birthdate ? new Date(sibling.birthdate) : null, // Ensure valid date
-    sibling_age: sibling.age,
+    sibling_bdate: new Date(sibling.birthdate),
+    // Derived from the birthdate rather than trusted from the client, so it can't drift.
+    sibling_age: ageOn(new Date(sibling.birthdate), new Date()),
     living_with_parents: sibling.livingWithParents,
     sibling_status: sibling.status as "Single" | "Married" | "Divorced" | "Widowed",
     own_house: sibling.ownHouse,
@@ -638,8 +649,17 @@ export const toAnnouncementMinimalResponse = ( data: AnnouncementDataMinimal ): 
     title: data.title,
     content: data.content,
     caption: data.caption,
-    sponsorshipId: binaryToUuid(data.sponsorship_id),
-    date_posted: data.created_at
+    sponsorshipId: data.sponsorship_id ? binaryToUuid(data.sponsorship_id) : null,
+    date_posted: data.created_at,
+    files: (data.files ?? []).map(file => ({
+      id: binaryToUuid(file.id),
+      fileName: file.file_name,
+      path: file.path,
+      mimeType: file.mime_type,
+    })),
+    sponsorship: data.sponsorship
+      ? { id: binaryToUuid(data.sponsorship.id), name: data.sponsorship.name, batchNumber: data.sponsorship.batch_number }
+      : null,
   };
 }
 

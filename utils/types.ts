@@ -594,8 +594,10 @@ export type AnnouncementDataMinimal = {
   title: string;
   content: string;
   caption: string;
-  sponsorship_id: Uint8Array;
+  sponsorship_id: Uint8Array | null;
   created_at: Date | null;
+  files: { id: Uint8Array; file_name: string; path: string; mime_type: string }[];
+  sponsorship: { id: Uint8Array; name: string; batch_number: number } | null;
 };
 
 export type FlattenedAnnouncementData = {
@@ -613,8 +615,10 @@ export type FlattenedAnnouncementDataMinimal = {
   title: string;
   content: string;
   caption: string;
-  sponsorshipId: string;
+  sponsorshipId: string | null;
   date_posted: Date | null;
+  files: { id: string; fileName: string; path: string; mimeType: string }[];
+  sponsorship: { id: string; name: string; batchNumber: number } | null;
 };
 
 
