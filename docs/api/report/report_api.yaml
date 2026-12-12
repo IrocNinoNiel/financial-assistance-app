@@ -261,7 +261,7 @@ paths:
                   fields:
                     - { key: sex, label: "Sex", group: "Personal" }
                     - { key: course, label: "Course", group: "Education" }
-                    - { key: gwa, label: "GWA", group: "Education" }
+                    - { key: gwa, label: "College GWA", group: "Education" }
                   maxPdfColumns: 12
         "400":
           $ref: "#/components/responses/ReportError"
@@ -655,7 +655,7 @@ components:
             indigenousGroup, isSped, isPwd.
             Permanent/Current Address: permanentStreet, permanentBarangay, permanentCityMun,
             permanentProvince, permanentRegion, permanentZipCode (and the same with `current`).
-            Education: collegeSchool, course, yearLevel, gwa, collegeAwardHonor,
+            Education: collegeSchool, course, yearLevel, gwa (College GWA), shsGwa, collegeAwardHonor,
             collegeOrganization, g12SchoolName, g12AcademicStrand, g12ProgramName,
             g12AwardHonor, g12YearOfGraduation.
             Father/Mother/Guardian: fatherName, fatherOccupation, fatherIncome, fatherMobile

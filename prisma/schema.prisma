@@ -187,7 +187,10 @@ model student {
   external_scholarship_name String?  @db.VarChar(255)
 
   number_of_siblings Int?
-  gwa                Float?      @db.Float
+  // Senior High GWA, 75-100 (higher is better).
+  shs_gwa            Float?      @db.Float
+  // College GWA, 1.0-5.0 (lower is better). Formerly `gwa`.
+  college_gwa        Float?      @db.Float
   created_at         DateTime? @default(now()) @db.Timestamp(0)
   updated_at         DateTime? @default(now()) @db.Timestamp(0)
   created_by         Bytes?    @db.Binary(16)

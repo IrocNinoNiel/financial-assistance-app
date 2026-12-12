@@ -39,7 +39,11 @@ async function criterionSeed() {
             if (category.name === "academic wise") {
                 data.push(
                     {
-                        name: "gwa",
+                        name: "shs gwa",
+                        criterion_category_id: category.id,
+                    },
+                    {
+                        name: "college gwa",
                         criterion_category_id: category.id,
                     },
                     {

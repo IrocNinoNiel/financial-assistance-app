@@ -19,6 +19,7 @@ import {
   extractUserFromToken,
   SponsorshipRequest,
   TableColumnMap,
+  FIXED_PREFERENCE_COLUMNS,
   uuidToBinary,
 } from "../utils";
 import {
@@ -628,7 +629,10 @@ export const getDataSources = async(): Promise<DataSourceTable[]> => {
 
   const structuredData = Object.entries(TableColumnMap).map(([tableName, columns]) => ({
     name: tableName,
-    columns: columns.map(column => ({ name: column }))
+    columns: columns.map(column => ({
+      name: column,
+      ...(FIXED_PREFERENCE_COLUMNS[column] ? { fixedPreference: FIXED_PREFERENCE_COLUMNS[column] } : {}),
+    }))
   }));
   return structuredData;
 }

@@ -139,7 +139,8 @@ export enum TableEnum {
 
 export enum ColumnEnum {
     // Academic
-    GWA = 'gwa',
+    SHS_GWA = 'shs_gwa',
+    COLLEGE_GWA = 'college_gwa',
     COLLEGE_YEAR_LEVEL = 'college_year_level',
     G12_YEAR_OF_GRADUATION = 'g12_year_of_graduation',
 
@@ -167,7 +168,8 @@ export enum ColumnEnum {
 export const TableColumnMap: Record<TableEnum, ColumnEnum[]> = {
     [TableEnum.STUDENT]: [
         // Academic
-        ColumnEnum.GWA,
+        ColumnEnum.SHS_GWA,
+        ColumnEnum.COLLEGE_GWA,
         ColumnEnum.COLLEGE_YEAR_LEVEL,
         ColumnEnum.G12_YEAR_OF_GRADUATION,
 
@@ -188,6 +190,16 @@ export const TableColumnMap: Record<TableEnum, ColumnEnum[]> = {
         ColumnEnum.INTERVIEW_STATUS,
         ColumnEnum.EXAM_STATUS,
     ],
+};
+
+/**
+ * Columns whose ranking direction is fixed by their scale. A criterion on one of these always
+ * gets this preference, whatever the coordinator picked: SHS GWA (75-100) higher is better,
+ * College GWA (1.0-5.0) lower is better.
+ */
+export const FIXED_PREFERENCE_COLUMNS: Partial<Record<ColumnEnum, 'MIN' | 'MAX'>> = {
+    [ColumnEnum.SHS_GWA]: 'MAX',
+    [ColumnEnum.COLLEGE_GWA]: 'MIN',
 };
 
 export const VALIDATION_MESSAGES = {
@@ -386,8 +398,9 @@ export const VALIDATION_MESSAGES = {
     ANN_MUN_INVALID_FORMAT: 'municipality ID array must be string of array',
     ANN_ID_REQUIRED: 'Announcement ID is required',
     ANN_NOT_FOUND: 'Announcement not found or your not the owner',
-    GWA_INVALID: 'GWA is Invalid',
-    GWA_OUT_OF_BOUNDS: 'GWA is out of bounds',
+    SHS_GWA_INVALID: 'Senior High GWA must be a number from 75 to 100',
+    COLLEGE_GWA_INVALID: 'College GWA must be a number from 1.0 to 5.0',
+    CRITERIA_GWA_ALONE: 'A GWA criterion must use only one GWA column (Senior High or College), not combined with other columns',
     BATCH_NO_REQUIRED: "Batch No Required",
     BATCH_NO_NOT_EXIST: "Sponsorship don't have this batch no",
     SCHEDULE_TYPE_REQUIRED: "scheduleType is required",

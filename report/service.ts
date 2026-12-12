@@ -186,7 +186,7 @@ const filterLines = (
   return [`Sponsor: ${sponsors}`, `Academic Year: ${year}`, `Year Level: ${levels}`, ...extra];
 };
 
-const CURRENT_VALUES_NOTE = "Year Level and GWA are the students' current values.";
+const CURRENT_VALUES_NOTE = "Year Level and GWA (SHS and College) are the students' current values.";
 
 const generatedBy = async (ctx: ReportContext): Promise<string> => {
   const user: any = await findUserNameRepo(prisma, uuidToBinary(ctx.userId)).catch(() => null);

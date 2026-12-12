@@ -1,4 +1,4 @@
-import { ACADEMIC_STRANDS, APPLICATION_STAGE, APPLICATION_STATUS, AuthPayload, AWARD_HONORS, ColumnEnum, error, EvaluationStatus, extractUserFromToken, LoginRequest, RegisterRequest, STATUSES_REQUIRING_REMARKS, TableColumnMap, TableEnum, VALIDATION_MESSAGES } from "../utils";
+import { ACADEMIC_STRANDS, APPLICATION_STAGE, FIXED_PREFERENCE_COLUMNS, APPLICATION_STATUS, AuthPayload, AWARD_HONORS, ColumnEnum, error, EvaluationStatus, extractUserFromToken, LoginRequest, RegisterRequest, STATUSES_REQUIRING_REMARKS, TableColumnMap, TableEnum, VALIDATION_MESSAGES } from "../utils";
 import { NextFunction, Request, RequestHandler, Response } from "express";
 import ResponseHandler from "../response/response";
 import { validationResult, body, param } from "express-validator";
@@ -180,6 +180,19 @@ const siblingValidation = [
   body('siblings.*.status').isIn(Object.values(siblings_sibling_status)).withMessage(VALIDATION_MESSAGES.SIBLING_STATUS_REQUIRED),
   body('siblings.*.livingWithParents').isBoolean().withMessage(VALIDATION_MESSAGES.SIBLING_LIVING_WITH_PARENTS_INVALID).toBoolean(),
   body('siblings.*.ownHouse').isBoolean().withMessage(VALIDATION_MESSAGES.SIBLING_OWN_HOUSE_INVALID).toBoolean(),
+];
+
+/**
+ * GWA comes in two scales that point in opposite directions, so they are separate fields.
+ * `gwa` is the old name of the college field and is still accepted when collegeGwa is absent.
+ */
+const gwaValidation = [
+  body('shsGwa').optional({ values: 'null' })
+    .isFloat({ min: 75, max: 100 }).withMessage(VALIDATION_MESSAGES.SHS_GWA_INVALID).toFloat(),
+  body('collegeGwa').optional({ values: 'null' })
+    .isFloat({ min: 1, max: 5 }).withMessage(VALIDATION_MESSAGES.COLLEGE_GWA_INVALID).toFloat(),
+  body('gwa').optional({ values: 'null' })
+    .isFloat({ min: 1, max: 5 }).withMessage(VALIDATION_MESSAGES.COLLEGE_GWA_INVALID).toFloat(),
 ];
 
 /** "Do you have a scholarship from outside FINAS?" — optional on save, a name is required with "yes". */
@@ -381,15 +394,9 @@ export const validateUpdateStudent = [
         return Promise.reject(VALIDATION_MESSAGES.COLLEGE_SCHOOL_ID_NOT_FOUND);
       }
     }),
-  body('gwa').optional({ nullable: true, checkFalsy: true }).isFloat({ min: 1, max: 5 }).withMessage(VALIDATION_MESSAGES.GWA_INVALID)
-    .custom(value => {
-        if (value < 1 || value > 5) {
-            throw new Error(VALIDATION_MESSAGES.GWA_OUT_OF_BOUNDS);
-        }
-        return true;
-    }),
   ...siblingValidation,
   ...externalScholarshipValidation,
+  ...gwaValidation,
   ...commonValidationMiddleware,
   validateErrors
 ];
@@ -406,6 +413,7 @@ export const validateStudentRegistration = [
   }),
   ...siblingValidation,
   ...externalScholarshipValidation,
+  ...gwaValidation,
   ...commonValidationMiddleware,
   validateErrors
 ];
@@ -1190,6 +1198,19 @@ export const validateUpdateCriterionPayload = [
             }
             console.log("Validated criteria column and table")
           };
+
+          // GWA columns have a fixed direction (SHS higher is better, College lower is better)
+          // and cannot be summed/averaged with anything else. The preference is set here so the
+          // saved criterion always matches the scale, whatever was picked in the form.
+          const fixed = c.requiredColumns
+            .map((rc: any) => FIXED_PREFERENCE_COLUMNS[rc.column as ColumnEnum])
+            .filter(Boolean);
+          if (fixed.length > 0) {
+            if (c.requiredColumns.length !== 1) {
+              return Promise.reject(VALIDATION_MESSAGES.CRITERIA_GWA_ALONE);
+            }
+            c.preference = fixed[0];
+          }
         }
       };
 

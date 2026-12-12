@@ -147,7 +147,9 @@ export const ADHOC_FIELDS: ReportField[] = [
   { key: "collegeSchool", label: "College School", group: "Education", sponsorVisible: true, weight: 1.8, get: (r) => s(r).college_school?.school_name ?? null },
   { key: "course", label: "Course", group: "Education", sponsorVisible: true, weight: 1.8, get: (r) => s(r).college_program_name ?? null },
   { key: "yearLevel", label: "Year Level", group: "Education", sponsorVisible: true, type: "number", weight: 0.6, get: (r) => s(r).college_year_level ?? null },
-  { key: "gwa", label: "GWA", group: "Education", sponsorVisible: true, type: "number", weight: 0.6, get: (r) => num(s(r).gwa) },
+  // Key kept as "gwa" for existing report requests; it is the college GWA (1.0-5.0).
+  { key: "gwa", label: "College GWA", group: "Education", sponsorVisible: true, type: "number", weight: 0.6, get: (r) => num(s(r).college_gwa) },
+  { key: "shsGwa", label: "SHS GWA", group: "Education", sponsorVisible: true, type: "number", weight: 0.6, get: (r) => num(s(r).shs_gwa) },
   { key: "collegeAwardHonor", label: "College Award/Honor", group: "Education", sponsorVisible: true, weight: 1.2, get: (r) => s(r).college_award_honor ?? null },
   { key: "collegeOrganization", label: "College Organization", group: "Education", sponsorVisible: true, weight: 1.2, get: (r) => s(r).college_organization ?? null },
   { key: "g12SchoolName", label: "G12 School", group: "Education", sponsorVisible: true, weight: 1.8, get: (r) => s(r).g12_school_name ?? null },

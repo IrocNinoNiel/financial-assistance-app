@@ -165,9 +165,19 @@ components:
         school:
           type: string
           nullable: true
+        shsGwa:
+          type: number
+          nullable: true
+          description: Senior High GWA, 75-100 (higher is better).
+        collegeGwa:
+          type: number
+          nullable: true
+          description: College GWA, 1.0-5.0 (lower is better).
         gwa:
           type: number
           nullable: true
+          deprecated: true
+          description: Same as collegeGwa; kept for existing clients.
         status:
           type: string
           enum: [ACTIVE, DELISTED, GRADUATED]

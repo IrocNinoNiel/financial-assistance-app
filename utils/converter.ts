@@ -106,7 +106,11 @@ export function convertStudentResponseToStudent(response: StudentRequest, userId
     guardian_income: toFloatOrNull(response.guardianIncome),
     guardian_mobile_number: response.guardianMobileNumber,
     number_of_siblings: toIntOrNull(response.numberOfSiblings),
-    gwa: toFloatOrNull(response.gwa),
+    shs_gwa: response.shsGwa === undefined ? undefined : toFloatOrNull(response.shsGwa),
+    // `gwa` is the legacy name of the college field.
+    college_gwa: response.collegeGwa !== undefined ? toFloatOrNull(response.collegeGwa)
+      : response.gwa !== undefined ? toFloatOrNull(response.gwa)
+      : undefined, // not sent: leave the stored value alone
     created_by: uuidToBinary(userId),
     updated_by: uuidToBinary(userId),
     updated_at: new Date(),
@@ -277,7 +281,10 @@ export function toStudentResponse(item: any ): StudentListResponse {
     guardianIncome: item.guardian_income || undefined,
     guardianMobileNumber: item.guardian_mobile_number,
     numberOfSiblings: item.number_of_siblings,
-    gwa: item.gwa,
+    shsGwa: item.shs_gwa ?? null,
+    collegeGwa: item.college_gwa ?? null,
+    /** @deprecated use collegeGwa */
+    gwa: item.college_gwa ?? null,
     siblings: item.siblings?.map((sibling: any) => ({
       studentId: binaryToUuid(sibling.student_id),
       siblingName: sibling.sibling_name,

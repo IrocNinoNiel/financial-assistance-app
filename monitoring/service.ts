@@ -71,7 +71,10 @@ const toGranteeRow = (row: any, seq: number) => ({
   yearLevel: row.student?.college_year_level ?? null,
   course: row.student?.college_program_name ?? null,
   school: row.student?.college_school?.school_name ?? null,
-  gwa: row.student?.gwa ?? null,
+  shsGwa: row.student?.shs_gwa ?? null,
+  collegeGwa: row.student?.college_gwa ?? null,
+  /** @deprecated same as collegeGwa */
+  gwa: row.student?.college_gwa ?? null,
   status: STATUS_LABEL[row.application_status] ?? row.application_status,
   statusDate: toManilaDateString(row.status_changed_at),
   statusRemarks: row.status_remarks ?? null,

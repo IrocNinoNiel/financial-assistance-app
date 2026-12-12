@@ -320,7 +320,12 @@ export interface StudentRequest {
   guardianMobileNumber?: string;
   numberOfSiblings?: number;
   siblings?: SiblingRequest[];
-  gwa?: number;
+  /** Senior High GWA, 75-100. */
+  shsGwa?: number | null;
+  /** College GWA, 1.0-5.0. */
+  collegeGwa?: number | null;
+  /** @deprecated legacy name of collegeGwa, used when collegeGwa is absent. */
+  gwa?: number | null;
 }
 
 
@@ -442,7 +447,10 @@ export interface StudentListResponse {
   guardianIncome?: number;
   guardianMobileNumber: string;
   numberOfSiblings: number;
-  gwa?: number;
+  shsGwa: number | null;
+  collegeGwa: number | null;
+  /** @deprecated same as collegeGwa */
+  gwa: number | null;
   siblings: SiblingResponse[];
 }
 
@@ -817,6 +825,8 @@ export type ToSponsorshipCriteriResponse = {
 
 type DataSourceColumn = {
   name: string;
+  /** Set for columns whose ranking direction is fixed by their scale (e.g. GWA). */
+  fixedPreference?: 'MIN' | 'MAX';
 };
 
 export type DataSourceTable = {
