@@ -1,5 +1,5 @@
 import { announcement, Prisma, PrismaClient } from "@prisma/client";
-import { AnnouncementData, AnnouncementDataMinimal, AnnouncementPayloadString, binaryToUuid, extractUserFromToken, FlattenedAnnouncementData, FlattenedAnnouncementDataMinimal, PaginatedPublicAnnouncementResponse, QueryParams } from "../utils";
+import { AnnouncementData, AnnouncementDataMinimal, AnnouncementPayloadString, binaryToUuid, extractUserFromToken, FlattenedAnnouncementData, FlattenedAnnouncementDataMinimal, PaginatedPublicAnnouncementResponse, QueryParams, uuidToBinary } from "../utils";
 import { toAnnouncementLocationModel, toAnnouncementMinimalResponse, toAnnouncementModel, toAnnouncementResponse, toUploadedFileModel } from "../utils/converter";
 import { createAnnouncementFileRepo, createAnnouncementLocationRepo, createAnnouncementRepo, deleteAllFilesNotUsed, deleteAllUnusedLocation, deleteAnnouncementRepo, deleteFilesNotUsed, deleteLocationsNotUsed, doesAnnExistGetRepo, doesAnnExistRepo, getAllAnnouncementData, getAllPublicAnnouncementData, getExistingFiles, getExistingLocations, getOneAnnouncementData, updateAnnouncementFiles, updateAnnouncementLocations, updateAnnouncementRepo } from './repository';
 import { getUserRole } from "../authentication/service";
@@ -131,3 +131,11 @@ export const getAllAnnouncement = async ( params: QueryParams, authHeader: strin
     const data: AnnouncementDataMinimal[] =  await getAllAnnouncementData( params, prisma, userId, studentCityMunIds );
     return data.map( (e: AnnouncementDataMinimal) => toAnnouncementMinimalResponse( e ));
 }
+/** The sponsorship an announcement currently links to, or null. */
+export const getAnnouncementSponsorshipId = async (annId: string): Promise<string | null> => {
+    const data = await prisma.announcement.findFirst({
+        where: { id: uuidToBinary(annId) },
+        select: { sponsorship_id: true },
+    });
+    return data?.sponsorship_id ? binaryToUuid(data.sponsorship_id) : null;
+};

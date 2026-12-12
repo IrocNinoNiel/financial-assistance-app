@@ -1,7 +1,7 @@
 
-import { Prisma, student, user, academicYear, sponsorship, EvaluationStatus, announcement, schedule_type, examination_type, criterionCategory, DataSource, FormulaType, Preference, customInputCriterion, sponsorshipCriteriaPairwise } from '@prisma/client';
+import { Prisma, student, user, academicYear, sponsorship, EvaluationStatus, announcement, schedule_type, examination_type, criterionCategory, DataSource, FormulaType, Preference, customInputCriterion, sponsorshipCriteriaPairwise, sponsorship_status } from '@prisma/client';
 import { User } from "../authentication/model";
-import { AcademicYearRequest, AcademicYearResponse, AddressResponse, AnnouncementData, AnnouncementDataMinimal, AnnouncementPayloadString, applicants, ApplySponsorshipRequest, ApplySponsorshipResponse, Criteria, CriteriaPairwiseConverted, criterionCategoryResponse, CriterionCategoryWithCriterion, CustomInput, CustomInputResponse, DashboardStats, FileTypeResponse, FlattenedAnnouncementData, FlattenedAnnouncementDataMinimal, GetStudentFile, Pairwise, PairwiseMatrixEntry, PartialStudentUser, PublicSponsorshipResponse, QualifiedApplicants, QualifiedApplicantsConverted, RecordStatus, RegisterRequest, RequiredColumns, RoleResponse, ScheduleModified, ScheduleRequest, ScheduleResponse, SchoolPayload, SiblingRequest, SponsorshipApplicantsWithDetails, SponsorshipCriteriaPairwise, SponsorshipCriterionModel, SponsorshipRequest, SponsorshipResponse, SponsorshipStatus, StudentListResponse, StudentRequest, ToSponsorshipCriteriResponse, UpdateStudentStatus, UploadedAnnouncementFile, UserDetailsResponse, UserListResponse, UserResponse } from './types';
+import { AcademicYearRequest, AcademicYearResponse, AddressResponse, AnnouncementData, AnnouncementDataMinimal, AnnouncementPayloadString, applicants, ApplySponsorshipRequest, ApplySponsorshipResponse, Criteria, CriteriaPairwiseConverted, criterionCategoryResponse, CriterionCategoryWithCriterion, CustomInput, CustomInputResponse, DashboardStats, FileTypeResponse, FlattenedAnnouncementData, FlattenedAnnouncementDataMinimal, GetStudentFile, Pairwise, PairwiseMatrixEntry, PartialStudentUser, PublicSponsorshipResponse, QualifiedApplicants, QualifiedApplicantsConverted, RecordStatus, RegisterRequest, RequiredColumns, RoleResponse, ScheduleModified, ScheduleRequest, ScheduleResponse, SchoolPayload, SiblingRequest, SponsorshipApplicantsWithDetails, SponsorshipCriteriaPairwise, SponsorshipCriterionModel, SponsorshipRequest, SponsorshipResponse, StudentListResponse, StudentRequest, ToSponsorshipCriteriResponse, UpdateStudentStatus, UploadedAnnouncementFile, UserDetailsResponse, UserListResponse, UserResponse } from './types';
 import { binaryToUuid, uuidToBinary } from "./utils";
 import { APPLICATION_STAGE, APPLICATION_STATUS } from './constant';
 
@@ -389,7 +389,7 @@ export function toSponsorshipModel( payload: SponsorshipRequest, userId:string):
     slot: payload.slot,
     fund_allocation: payload.fundAllocation,
     allowance_per_student: payload.allowancePerStudent,
-    status: SponsorshipStatus.ACTIVE,
+    status: sponsorship_status.OPEN,
     updated_at:  new Date,
     created_by: uuidToBinary(userId),
     updated_by: uuidToBinary(userId),
@@ -471,10 +471,15 @@ export function toFileTypeResponse( payload: any):FileTypeResponse {
   }
 }
 
+/** How a sponsorship is shown to people: "<name> — Batch <n>". Each sponsorship row is one batch. */
+export const sponsorshipDisplayName = (name: string, batchNumber: number | null | undefined): string =>
+  batchNumber ? `${name} — Batch ${batchNumber}` : name;
+
 export function toSponsorshipResponse( payload: any, pairwise: any[] = [] ): SponsorshipResponse {
   return {
     id: binaryToUuid(payload.id),
     name: payload.name,
+    displayName: sponsorshipDisplayName(payload.name, payload.batch_number),
     sponsorId: binaryToUuid(payload.sponsor_id),
     sponsorName: payload.sponsor?.first_name + " " + payload.sponsor?.last_name,
     coordinatorId: binaryToUuid(payload.coordinator_id),
@@ -535,6 +540,8 @@ export function toPublicSponsorshipResponse( payload: any ): PublicSponsorshipRe
   return {
     id: binaryToUuid(payload.id),
     name: payload.name,
+    displayName: sponsorshipDisplayName(payload.name, payload.batch_number),
+    batchNumber: payload.batch_number,
     sponsorName: payload.sponsor?.first_name + " " + payload.sponsor?.last_name,
     academicYearStart: payload.academicYear?.academic_year_start,
     academicYearEnd: payload.academicYear?.academic_year_end,
@@ -658,7 +665,12 @@ export const toAnnouncementMinimalResponse = ( data: AnnouncementDataMinimal ): 
       mimeType: file.mime_type,
     })),
     sponsorship: data.sponsorship
-      ? { id: binaryToUuid(data.sponsorship.id), name: data.sponsorship.name, batchNumber: data.sponsorship.batch_number }
+      ? {
+          id: binaryToUuid(data.sponsorship.id),
+          name: data.sponsorship.name,
+          batchNumber: data.sponsorship.batch_number,
+          displayName: sponsorshipDisplayName(data.sponsorship.name, data.sponsorship.batch_number),
+        }
       : null,
   };
 }

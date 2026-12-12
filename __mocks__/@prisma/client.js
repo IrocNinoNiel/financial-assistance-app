@@ -8,8 +8,8 @@
 const actual = jest.requireActual('@prisma/client');
 
 const mockPrisma = {
-  sponsorship: { findMany: jest.fn(), count: jest.fn(), findFirst: jest.fn() },
-  announcement: { findMany: jest.fn(), count: jest.fn() },
+  sponsorship: { findMany: jest.fn(), count: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
+  announcement: { findMany: jest.fn(), count: jest.fn(), findFirst: jest.fn() },
   academicYear: { findMany: jest.fn() },
   resource: { findUnique: jest.fn(), findMany: jest.fn(), update: jest.fn(), create: jest.fn() },
   student: { findFirst: jest.fn(), findUnique: jest.fn() },

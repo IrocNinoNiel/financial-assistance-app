@@ -379,7 +379,8 @@ model sponsorship {
   // Nullable so the additive migration does not require a default/backfill on existing rows;
   // required at the API layer for new sponsorships. Legacy rows read back null.
   allowance_per_student Decimal?
-  status           String
+  // OPEN = accepting applications (while slots remain), CLOSED, COMPLETED. Set by the coordinator.
+  status           sponsorship_status @default(OPEN)
   record_status    Boolean  @default(true)
   created_at       DateTime @default(now())
   updated_at       DateTime @updatedAt
@@ -599,6 +600,12 @@ enum schedule_type {
 enum examination_type {
   ONSITE
   ONLINE
+}
+
+enum sponsorship_status {
+  OPEN
+  CLOSED
+  COMPLETED
 }
 
 enum siblings_sibling_status {

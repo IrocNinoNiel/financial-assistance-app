@@ -85,6 +85,7 @@ export interface FileTypeResponse {
 export interface SponsorshipResponse {
   id: string,
   name: string,
+  displayName: string;
   sponsorId: string,
   sponsorName: string,
   coordinatorId: string,
@@ -111,6 +112,8 @@ export interface SponsorshipResponse {
 export interface PublicSponsorshipResponse {
   id: string,
   name: string,
+  displayName: string;
+  batchNumber: number;
   sponsorName: string,
   academicYearStart: number,
   academicYearEnd: number,
@@ -218,11 +221,6 @@ export const RecordStatus = {
     ACTIVE: true
 }
 
-export const SponsorshipStatus = {
-  ACTIVE: "active",
-  FULL: "full",
-  DELETED: "deleted"
-}
 
 export interface UserResponse {
     userId?: string,
@@ -542,6 +540,9 @@ export type  QueryParams = {
   sponsor_id?: string;
   duration_from?: string;
   duration_to?: string;
+  batch_number?: number | null;
+  /** Only sponsorships accepting applications (status OPEN with slots left). */
+  openOnly?: boolean;
 }
 
 
@@ -618,7 +619,7 @@ export type FlattenedAnnouncementDataMinimal = {
   sponsorshipId: string | null;
   date_posted: Date | null;
   files: { id: string; fileName: string; path: string; mimeType: string }[];
-  sponsorship: { id: string; name: string; batchNumber: number } | null;
+  sponsorship: { id: string; name: string; batchNumber: number; displayName: string } | null;
 };
 
 

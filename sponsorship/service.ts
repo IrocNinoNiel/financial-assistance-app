@@ -137,6 +137,8 @@ import {
   UpdateStudentStatusRequest,
 } from "../utils/types";
 import { getStudentCollegeSchoolRepo } from "../student/repository";
+import { findOpenSponsorshipIdsRepo, updateSponsorshipStatusRepo } from "./repository";
+import { sponsorship_status } from "@prisma/client";
 import { getAllFileOfStudent, getBulkFileOfStudents } from "../file/service";
 import { countApplicantsAlreadyApproved, getSponsorshipLimit } from "../user/repository";
 import { calculateAHPWeights, topsis } from "../utils/ranking";
@@ -373,10 +375,14 @@ export const getAllSponsorship = async (
     extractUserFromToken(authHeader);
   const userId: string = userDetails.userId;
 
-  const whereCondition = {
+  const whereCondition: any = {
     coordinator_id: uuidToBinary(userId),
     record_status: RecordStatus.ACTIVE,
   };
+
+  if (params.openOnly) {
+    whereCondition.id = { in: await findOpenSponsorshipIdsRepo(prisma, whereCondition) };
+  }
 
   const data: GetAllSponsorshipType[] = await getAllSponsorshipRepo(
     whereCondition,
@@ -1319,4 +1325,19 @@ export const getAllApplicantsByStage = async (
   }
 
   return response;
+};
+/** True when the sponsorship is OPEN and still has application slots (see findOpenSponsorshipIdsRepo). */
+export const isSponsorshipOpen = async (sponsorshipId: string): Promise<boolean> => {
+  const ids = await findOpenSponsorshipIdsRepo(prisma, { id: uuidToBinary(sponsorshipId) });
+  return ids.length > 0;
+};
+
+export const updateSponsorshipStatus = async (
+  sponsorshipId: string,
+  status: sponsorship_status,
+  authHeader: string
+): Promise<{ sponsorshipId: string; status: sponsorship_status }> => {
+  const { userId } = extractUserFromToken(authHeader);
+  const result = await updateSponsorshipStatusRepo(sponsorshipId, status, userId, prisma);
+  return { sponsorshipId: binaryToUuid(result.id), status: result.status };
 };

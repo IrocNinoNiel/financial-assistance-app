@@ -8,6 +8,7 @@ import {
   sponsorshipCriteriaPairwise,
   sponsorshipCriterion,
   sponsorshipSchool,
+  sponsorship_status,
 } from "@prisma/client";
 import { APPLICATION_STAGE, APPLICATION_STATUS, binaryToUuid, CriterionCategoryWithCriterion, GetAllApplicantsByStageResult, GetAllSponsorshipType, PairwiseMatrixEntry, QualifiedApplicants, QueryParams, RecordStatus, SponsorshipApplicantsWithDetails, SponsorshipCriteriaPairwise, SponsorshipCriterionModel, UpdateStudentStatus, UpdateStudentStatusRequest, uuidToBinary } from "../utils";
 
@@ -215,6 +216,10 @@ export const getAllSponsorshipRepo = async (
 
   if (params.status) {
     whereCondition.status = params.status;
+  }
+
+  if (params.batch_number) {
+    whereCondition.batch_number = params.batch_number;
   }
 
   if (params.academic_year_id) {
@@ -1012,4 +1017,49 @@ export const getAllApplicantsByStageRepo = async (
     data,
     totalCount
   };
+};
+
+/**
+ * Ids of sponsorships currently accepting applications: status OPEN and application slots
+ * remaining. "Slots" uses the same rule as the apply endpoint's checkRemainingSlot (applicants
+ * at the APPLICATION_LIST stage, capped by `slot`), so a sponsorship listed as open is one a
+ * student can actually apply to. `where` narrows the candidates (e.g. by coordinator or id).
+ */
+export const findOpenSponsorshipIdsRepo = async (
+  prisma: any,
+  where: any = {}
+): Promise<Uint8Array[]> => {
+  const candidates: { id: Uint8Array; slot: number }[] = await prisma.sponsorship.findMany({
+    where: { ...where, status: sponsorship_status.OPEN, record_status: RecordStatus.ACTIVE },
+    select: { id: true, slot: true },
+  });
+  if (candidates.length === 0) return [];
+
+  const counts: { sponsorship_id: Uint8Array; _count: { _all: number } }[] =
+    await prisma.sponsorshipApplication.groupBy({
+      by: ["sponsorship_id"],
+      where: {
+        sponsorship_id: { in: candidates.map((c) => c.id) },
+        application_stage: APPLICATION_STAGE.APPLICATION_LIST,
+      },
+      _count: { _all: true },
+    });
+  const usedById = new Map(counts.map((c) => [binaryToUuid(c.sponsorship_id), c._count._all]));
+
+  return candidates
+    .filter((c) => (usedById.get(binaryToUuid(c.id)) ?? 0) < c.slot)
+    .map((c) => c.id);
+};
+
+export const updateSponsorshipStatusRepo = async (
+  sponsorshipId: string,
+  status: sponsorship_status,
+  userId: string,
+  prisma: any
+) => {
+  return await prisma.sponsorship.update({
+    where: { id: uuidToBinary(sponsorshipId) },
+    data: { status, updated_by: uuidToBinary(userId) },
+    select: { id: true, status: true },
+  });
 };

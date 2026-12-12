@@ -136,7 +136,7 @@ beforeAll(async () => {
       sponsor_id: admin.id, coordinator_id: admin.id, academic_year_id: academicYear.id,
       duration_from: now, duration_to: new Date(now.getTime() + 365 * 86400000),
       batch_number: STAMP % 100000, limit: 10, slot: 10, fund_allocation: 100000,
-      status: 'active', created_by: admin.id, updated_by: admin.id,
+      status: 'OPEN', created_by: admin.id, updated_by: admin.id,
     },
   });
   ctx.sponsorshipId = binaryToUuid(sponsorship.id);

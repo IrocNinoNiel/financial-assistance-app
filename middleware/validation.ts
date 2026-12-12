@@ -2,7 +2,7 @@ import { ACADEMIC_STRANDS, APPLICATION_STAGE, APPLICATION_STATUS, AuthPayload, A
 import { NextFunction, Request, RequestHandler, Response } from "express";
 import ResponseHandler from "../response/response";
 import { validationResult, body, param } from "express-validator";
-import { siblings_sibling_status } from "@prisma/client";
+import { siblings_sibling_status, sponsorship_status } from "@prisma/client";
 import { checkEmailExists, checkRole, checkUsernameExists, getUserRole } from "../authentication/service";
 import { doesStudentExist, getOneStudent, getOneStudentUsingUserId, isEmailTakenByAnotherStudent } from "../student/service";
 import { query } from "express-validator";
@@ -10,9 +10,9 @@ import { checkBarangayExist, checkCityMunExist, checkProvinceExist, checkRegionE
 import { checkIfNotSponsor, doesUserExist } from "../user/service";
 import { checkIfInvalidSchoolId, checkSchoolExist, checkSchoolNameExist } from "../school/service";
 import { checkAcademicYearId, checkExistingAcademicYear } from "../academicYear/service";
-import { checkBatch, checkCriterionCategoryId, checkIfSponsorshipExist, checkSponsorshipCriterionCategoryId, checkSponsorshipId, doesStudentAlreadyApplied } from "../sponsorship/service";
+import { checkBatch, checkCriterionCategoryId, checkIfSponsorshipExist, checkSponsorshipCriterionCategoryId, checkSponsorshipId, doesStudentAlreadyApplied, isSponsorshipOpen } from "../sponsorship/service";
 import { checkIfInvalidFileTypeId, doesFileExist } from "../file/service";
-import { doesAnnExist, doesAnnExistGet } from "../announcement/service";
+import { doesAnnExist, doesAnnExistGet, getAnnouncementSponsorshipId } from "../announcement/service";
 import { findIfExists } from "../schedule/service";
 import { checkCriterionCategoryIdRepo } from "../sponsorship/repository";
 
@@ -701,6 +701,12 @@ export const validateApplyScholarship = [
         return Promise.reject(VALIDATION_MESSAGES.SPONSORSHIP_ID_NOT_FOUND);
       }
   }),
+  body("sponsorshipId")
+    .custom(async (sponsorshipId) => {
+      if (!(await isSponsorshipOpen(sponsorshipId))) {
+        return Promise.reject(VALIDATION_MESSAGES.SPONSORSHIP_NOT_OPEN);
+      }
+  }),
   body("studentId")
     .custom(async (studentId, { req }) => {
 
@@ -794,6 +800,33 @@ export const validateSponsorship =  [
   validateErrors
 ]
 
+/**
+ * Accepts the status case-insensitively and maps the legacy values ('active', 'full') that the
+ * frontend sent before sponsorship status became an enum.
+ */
+const normalizeSponsorshipStatus = (value: unknown) => {
+  const v = String(value).trim().toUpperCase();
+  if (v === 'ACTIVE') return sponsorship_status.OPEN;
+  if (v === 'FULL') return sponsorship_status.CLOSED;
+  return v;
+};
+
+export const validateUpdateSponsorshipStatus = [
+  param('sponsorshipId').isUUID().withMessage(VALIDATION_MESSAGES.SPONSORSHIP_ID_NOT_FOUND)
+    .bail()
+    .custom(async (sponsorshipId) => {
+      if (await checkSponsorshipId(sponsorshipId)) {
+        return Promise.reject(VALIDATION_MESSAGES.SPONSORSHIP_ID_NOT_FOUND);
+      }
+    }),
+  body('status')
+    .exists({ values: 'falsy' }).withMessage(VALIDATION_MESSAGES.SPONSORSHIP_STATUS_INVALID)
+    .bail()
+    .customSanitizer(normalizeSponsorshipStatus)
+    .isIn(Object.values(sponsorship_status)).withMessage(VALIDATION_MESSAGES.SPONSORSHIP_STATUS_INVALID),
+  validateErrors
+];
+
 export const validateQueryParams = [
 
   query('offset')
@@ -826,8 +859,14 @@ export const validateQueryParams = [
 
   query('status')
     .optional({ nullable: true, checkFalsy: true })
-    .isIn(['active', 'full'])
+    .customSanitizer(normalizeSponsorshipStatus)
+    .isIn(Object.values(sponsorship_status))
     .withMessage(VALIDATION_MESSAGES.SPONSORSHIP_FILTER_STATUS_INVALID),
+
+  query('batch_number')
+    .optional({ nullable: true, checkFalsy: true })
+    .isInt({ min: 1 })
+    .withMessage(VALIDATION_MESSAGES.SPONSORSHIP_FILTER_BATCH_INVALID),
 
   query('academic_year_id')
     .optional({ nullable: true, checkFalsy: true })
@@ -922,6 +961,18 @@ export const createAnnouncementValidation = [
       const dontExist = await checkSponsorshipId( sponsorshipId );
       if (dontExist) {
         return Promise.reject(VALIDATION_MESSAGES.SPONSORSHIP_ID_NOT_FOUND);
+      }
+    })
+    .bail()
+    // New links must point at a sponsorship accepting applications. Editing an announcement
+    // whose sponsorship has since closed is still allowed as long as the link is unchanged.
+    .custom( async ( sponsorshipId, { req } ) => {
+      const annId: string | undefined = req.params?.annId;
+      if (annId && (await getAnnouncementSponsorshipId(annId)) === sponsorshipId) {
+        return true;
+      }
+      if (!(await isSponsorshipOpen(sponsorshipId))) {
+        return Promise.reject(VALIDATION_MESSAGES.ANN_SPON_NOT_OPEN);
       }
     }),
   validateErrors
