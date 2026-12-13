@@ -388,6 +388,9 @@ model sponsorship {
   allowance_per_student Decimal?
   // OPEN = accepting applications (while slots remain), CLOSED, COMPLETED. Set by the coordinator.
   status           sponsorship_status @default(OPEN)
+  // Setup Manager toggle: is the sponsor still participating? Inactive sponsorships are hidden
+  // from the public landing page and never open for applications, whatever `status` says.
+  is_active        Boolean  @default(true)
   // When false, students who already hold a scholarship (AWARDED in another FINAS
   // sponsorship, or a declared outside scholarship) cannot apply. Set by the coordinator.
   allow_existing_scholarship Boolean @default(true)

@@ -71,6 +71,12 @@ export enum APPLICATION_STATUS {
 // The grantee base set surfaced by the Monitoring List. A student becomes a
 // grantee the moment they are AWARDED (which the list presents as "Active") and
 // stays a grantee through delisting/graduation.
+/** Badge text for a sponsorship's application state (Setup Manager list and landing page). */
+export const SPONSORSHIP_APPLICATION_LABEL = {
+  OPEN: 'Application Open',
+  CLOSED: 'Application Closed',
+} as const;
+
 export const GRANTEE_STATUSES: APPLICATION_STATUS[] = [
     APPLICATION_STATUS.AWARDED,
     APPLICATION_STATUS.DELISTED,
@@ -363,6 +369,7 @@ export const VALIDATION_MESSAGES = {
     SPONSORSHIP_ALLOWANCE_PER_STUDENT_INVALID: "allowancePerStudent must be greater than 0",
     SPONSORSHIP_FILTER_STATUS_INVALID: "status must be one of: OPEN, CLOSED, COMPLETED",
     SPONSORSHIP_STATUS_INVALID: "status must be one of: OPEN, CLOSED, COMPLETED",
+    SPONSORSHIP_IS_ACTIVE_INVALID: "isActive must be true or false",
     SPONSORSHIP_FILTER_BATCH_INVALID: "batch_number must be a positive whole number",
     SPONSORSHIP_NOT_OPEN: "This sponsorship is not accepting applications",
     ELIGIBILITY_SCHOOL_NOT_SET: "Complete your profile: set your college school to apply to this sponsorship",

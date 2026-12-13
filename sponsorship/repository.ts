@@ -286,10 +286,13 @@ export const getAllPublicSponsorshipRepo = async (
   params: QueryParams
 ): Promise<{ data: any[]; total: number }> => {
 
-  // The public "Available Grants" page lists only sponsorships accepting applications.
+  // The public landing page lists every scholarship whose sponsor is still participating
+  // (is_active), open or closed for applications; each row carries an Open/Closed badge.
+  // Inactive and COMPLETED (finished) scholarships are not shown.
   const whereCondition: any = {
     record_status: RecordStatus.ACTIVE,
-    id: { in: await findOpenSponsorshipIdsRepo(prisma) },
+    is_active: true,
+    status: { not: sponsorship_status.COMPLETED },
   };
 
   if (params.search && params.search !== "") {
@@ -1022,8 +1025,8 @@ export const getAllApplicantsByStageRepo = async (
 };
 
 /**
- * Ids of sponsorships currently accepting applications: status OPEN and application slots
- * remaining. "Slots" uses the same rule as the apply endpoint's checkRemainingSlot (applicants
+ * Ids of sponsorships currently accepting applications: active (sponsor still participating),
+ * status OPEN and application slots remaining. "Slots" uses the same rule as the apply endpoint's checkRemainingSlot (applicants
  * at the APPLICATION_LIST stage, capped by `slot`), so a sponsorship listed as open is one a
  * student can actually apply to. `where` narrows the candidates (e.g. by coordinator or id).
  */
@@ -1032,7 +1035,7 @@ export const findOpenSponsorshipIdsRepo = async (
   where: any = {}
 ): Promise<Uint8Array[]> => {
   const candidates: { id: Uint8Array; slot: number }[] = await prisma.sponsorship.findMany({
-    where: { ...where, status: sponsorship_status.OPEN, record_status: RecordStatus.ACTIVE },
+    where: { ...where, is_active: true, status: sponsorship_status.OPEN, record_status: RecordStatus.ACTIVE },
     select: { id: true, slot: true },
   });
   if (candidates.length === 0) return [];
@@ -1063,6 +1066,19 @@ export const updateSponsorshipStatusRepo = async (
     where: { id: uuidToBinary(sponsorshipId) },
     data: { status, updated_by: uuidToBinary(userId) },
     select: { id: true, status: true },
+  });
+};
+
+export const updateSponsorshipActiveRepo = async (
+  sponsorshipId: string,
+  isActive: boolean,
+  userId: string,
+  prisma: any
+) => {
+  return await prisma.sponsorship.update({
+    where: { id: uuidToBinary(sponsorshipId) },
+    data: { is_active: isActive, updated_by: uuidToBinary(userId) },
+    select: { id: true, is_active: true },
   });
 };
 
