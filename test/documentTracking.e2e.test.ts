@@ -25,7 +25,8 @@
  *
  * DATA LIFECYCLE: unlike workflow.e2e, this suite CLEANS UP everything it created.
  * Its users are attached to real offices and would otherwise receive real DTS
- * notifications and show up in office user lists. The per-year track-number counter
+ * notifications and show up in office user lists. Notifications about its tracks
+ * that reached other users of those offices are removed as well. The per-year track-number counter
  * (dts_sequences) is intentionally left advanced: numbers are never reused.
  *
  * RUN:  npx jest test/documentTracking.e2e.test.ts --runInBand --forceExit
@@ -174,6 +175,9 @@ afterAll(async () => {
     }
     await prisma.student.deleteMany({ where: { user_id: { in: userIds } } });
     await prisma.notification.deleteMany({ where: { user_id: { in: userIds } } });
+    // Track notifications also reach pre-existing users of the receiving offices,
+    // not only this run's actors. Remove those too so none point at deleted tracks.
+    await prisma.notification.deleteMany({ where: { type: 'document', reference_id: { in: trackIds } } });
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
     if (ctx.sponsorshipId) await prisma.sponsorship.deleteMany({ where: { id: uuidToBinary(ctx.sponsorshipId) } });
     if (ctx.setupId) await prisma.dtsPurpose.deleteMany({ where: { id: uuidToBinary(ctx.setupId) } });
