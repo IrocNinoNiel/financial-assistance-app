@@ -104,6 +104,14 @@ export interface SponsorshipResponse {
   allowancePerStudent: number | null,
   status: string,
   allowExistingScholarship: boolean;
+  /** AHP consistency of the saved pairwise comparisons (detail view only). */
+  consistency?: {
+    complete: boolean;
+    cr: number;
+    isConsistent: boolean;
+    worstPair: { criterionA: string; criterionB: string; given: number; implied: number } | null;
+    weights: Record<string, number>;
+  } | null;
   studentCount: number,
   sponsorshipSchool: any[],
   sponsorshipRequirements: any[],
@@ -649,8 +657,17 @@ export type Applicants = {
 export type SawScoreType = {
   id: string;
   name: string;
+  /** TOPSIS closeness coefficient C_i (0-1, higher is better). */
   score: number;
   evaluation: any;
+  /** 1-based; applicants with equal scores share a rank. */
+  rank?: number;
+  /** Distance to the ideal solution. */
+  sPlus?: number;
+  /** Distance to the anti-ideal solution. */
+  sMinus?: number;
+  /** Per criterion: raw value, vector-normalized value, and weighted normalized value. */
+  breakdown?: Record<string, { raw: number; normalized: number; weighted: number }>;
 }
 
 export type ScheduleRequest = {

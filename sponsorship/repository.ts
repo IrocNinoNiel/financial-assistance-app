@@ -1087,3 +1087,65 @@ export const getEligibilitySponsorshipRepo = async (sponsorshipId: string, prism
     select: { id: true, allow_existing_scholarship: true, schools: { select: { school_id: true } } },
   });
 };
+
+/** Saves a ranking snapshot and makes it the sponsorship's only active one. Run inside a transaction. */
+export const createRankingResultRepo = async (
+  prisma: any,
+  data: {
+    sponsorshipId: string;
+    criteria: unknown;
+    consistencyRatio: number;
+    lambdaMax: number;
+    finalizedBy: string;
+    entries: {
+      studentId: string; appId: string | null; studentName: string; rank: number;
+      score: number; sPlus: number; sMinus: number; breakdown: unknown;
+    }[];
+  }
+) => {
+  await prisma.rankingResult.updateMany({
+    where: { sponsorship_id: uuidToBinary(data.sponsorshipId), is_active: true },
+    data: { is_active: false },
+  });
+  return await prisma.rankingResult.create({
+    data: {
+      sponsorship_id: uuidToBinary(data.sponsorshipId),
+      criteria: data.criteria,
+      consistency_ratio: data.consistencyRatio,
+      lambda_max: data.lambdaMax,
+      finalized_by: uuidToBinary(data.finalizedBy),
+      entries: {
+        create: data.entries.map((e) => ({
+          student_id: uuidToBinary(e.studentId),
+          app_id: e.appId,
+          student_name: e.studentName,
+          rank: e.rank,
+          score: e.score,
+          s_plus: e.sPlus,
+          s_minus: e.sMinus,
+          breakdown: e.breakdown,
+        })),
+      },
+    },
+    include: { entries: { orderBy: { rank: "asc" } } },
+  });
+};
+
+export const getActiveRankingResultRepo = async (sponsorshipId: string, prisma: any) => {
+  return await prisma.rankingResult.findFirst({
+    where: { sponsorship_id: uuidToBinary(sponsorshipId), is_active: true },
+    include: { entries: { orderBy: { rank: "asc" } } },
+  });
+};
+
+/** True when the sponsorship's active ranking includes this student. */
+export const isStudentInActiveRankingRepo = async (sponsorshipId: string, studentId: string, prisma: any) => {
+  const entry = await prisma.rankingResultEntry.findFirst({
+    where: {
+      student_id: uuidToBinary(studentId),
+      rankingResult: { sponsorship_id: uuidToBinary(sponsorshipId), is_active: true },
+    },
+    select: { id: true },
+  });
+  return entry !== null;
+};

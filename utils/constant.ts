@@ -202,6 +202,10 @@ export const FIXED_PREFERENCE_COLUMNS: Partial<Record<ColumnEnum, 'MIN' | 'MAX'>
     [ColumnEnum.COLLEGE_GWA]: 'MIN',
 };
 
+/** Fills {placeholders} in a message template. */
+export const formatMessage = (template: string, values: Record<string, string | number>): string =>
+    template.replace(/\{(\w+)\}/g, (_, key) => String(values[key] ?? `{${key}}`));
+
 export const VALIDATION_MESSAGES = {
     GRANTEE_NOT_FOUND: 'Grantee application not found',
     GRANTEE_NOT_ACTIVE: 'Only an active grantee can be delisted or graduated',
@@ -437,6 +441,16 @@ export const VALIDATION_MESSAGES = {
     PAIRWISE_CRITERIA_A_INVALID: 'Please review Criteria A if its valid',
     PAIRWISE_CRITERIA_B_INVALID: 'Please review Criteria B if its valid',
     PAIRWISE_VALUE_INVALID: 'Pairwise comparison value between A and b must be an integer from 1 to 9',
+    PAIRWISE_INCOMPLETE: 'Every pair of criteria must be compared exactly once. Missing: {pairs}',
+    PAIRWISE_SAME_CRITERION: 'A criterion cannot be compared with itself',
+    PAIRWISE_INCONSISTENT: 'The comparisons are inconsistent (CR = {cr}; it must be 0.10 or less). Start by reviewing "{a}" vs "{b}": you rated it {given}, the other comparisons imply about {implied}.',
+    RANKING_NO_CRITERIA: 'Ranking is not possible yet: set up the criteria and their pairwise comparisons for this sponsorship first.',
+    RANKING_INCOMPLETE: 'Ranking is blocked: not every pair of criteria has been compared. Update the criteria first.',
+    RANKING_NO_APPLICANTS: 'There are no applicants waiting in Ranking Selection to rank.',
+    RANKING_NOT_FINALIZED: 'Finalize the ranking (with this applicant in it) before marking the applicant as ranked.',
+    RANKING_REPORT_NOT_FINALIZED: 'There is no finalized ranking for this sponsorship yet.',
+    RANKING_REPORT_FORMAT_INVALID: "format must be 'pdf' or 'xlsx'",
+    RANKING_INCONSISTENT: 'Ranking is blocked: the criteria comparisons for this sponsorship are inconsistent (CR = {cr}; it must be 0.10 or less). Update the criteria first.',
     CRITERION_DUPLICATE: 'Duplicate criterion names are not allowed in the criteria array.',
     CUSTOM_INPUT_ARRAY_INVALID: 'Payload must be an array',
     CUSTOM_INPUT_SPON_ID_INVALID: 'sponsorshipId must be a valid UUID',

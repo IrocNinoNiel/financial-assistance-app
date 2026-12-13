@@ -2,7 +2,7 @@ import { Router } from "express";
 import { validateApplyScholarship, validateBulkCustomInputPayload, validateChangeStudentStatus, validateCustomInputPayload, validatedAppStageParams, validateGetAllCustomInput, validateQueryParams, validateSponsorship, validateSponsorshipId, validateStudentId, validateUpdateCriterionPayload, validateUpdateSponsorshipStatus } from "../middleware/validation";
 import { ResponseHandler } from "../response";
 import { ApplySponsorshipRequest, ApplySponsorshipResponse, ConvertedGetAllApplicantsByStageResult, criterionCategoryResponse, CriterionPayload, CriterionResponse, CustomInput, CustomInputResponse, DataSourceTable, ERROR_MESSAGES, getQueryParams, PairwiseMatrixResult, QueryParams, SawScoreType, SponsorshipRequest, SponsorshipResponse, SUCCESS_MESSAGES, ToSponsorshipCriteriResponse, UpdateStudentStatusRequest, VALIDATION_MESSAGES } from "../utils";
-import { adjustStudentEligibilityStatus, applyToSponsorship, bulkUpsertCustomInput, cancelStudentApplication, checkRemainingSlot, checkSponsorshipLimit, createSponsorship, deleteOneSponsorship, getAllApplicantsByStage, getAllAvailableSponsorship, getAllCriterionCustomInputValue, getAllSponsorship, getAllStudentSponsorship, getCategoryCriterion, getDataSources, getOneSponsorship, getOneStudentSponsorship, rankStudent, updateSponsorship, updateSponsorshipCriterion, updateSponsorshipStatus } from "./service";
+import { adjustStudentEligibilityStatus, applyToSponsorship, bulkUpsertCustomInput, cancelStudentApplication, checkRemainingSlot, checkSponsorshipLimit, createSponsorship, deleteOneSponsorship, getAllApplicantsByStage, getAllAvailableSponsorship, getAllCriterionCustomInputValue, getAllSponsorship, getAllStudentSponsorship, getCategoryCriterion, getDataSources, getOneSponsorship, getOneStudentSponsorship, rankStudent, updateSponsorship, updateSponsorshipCriterion, updateSponsorshipStatus, previewRanking, finalizeRanking, getFinalizedRanking } from "./service";
 import { allowRoles } from "../middleware/authentication";
 
 export default () => {
@@ -166,6 +166,34 @@ export default () => {
             }
         } catch (err) {
             ResponseHandler.invalidRequest(req,res , err.message);
+        }
+    });
+
+    // Live ranking with weights, consistency and per-criterion breakdown (nothing is saved).
+    sponsorshipAPI.get('/rank-student/:sponsorshipId/preview', allowRoles('system admin', 'financial assistance coordinator' ), validateSponsorshipId, async (req, res) => {
+        try {
+            ResponseHandler.ok(req, res, await previewRanking(req.params.sponsorshipId));
+        } catch (err) {
+            ResponseHandler.invalidRequest(req, res, err.message);
+        }
+    });
+
+    // Freeze the current ranking; required before applicants can be marked RANKED.
+    sponsorshipAPI.post('/rank-student/:sponsorshipId/finalize', allowRoles('system admin', 'financial assistance coordinator' ), validateSponsorshipId, async (req, res) => {
+        try {
+            const result = await finalizeRanking(req.params.sponsorshipId, req.headers.authorization);
+            ResponseHandler.created(req, res, result);
+        } catch (err) {
+            ResponseHandler.invalidRequest(req, res, err.message);
+        }
+    });
+
+    // The active finalized ranking (data: null when none has been finalized yet).
+    sponsorshipAPI.get('/rank-student/:sponsorshipId/result', allowRoles('system admin', 'financial assistance coordinator' ), validateSponsorshipId, async (req, res) => {
+        try {
+            ResponseHandler.ok(req, res, await getFinalizedRanking(req.params.sponsorshipId));
+        } catch (err) {
+            ResponseHandler.invalidRequest(req, res, err.message);
         }
     });
 

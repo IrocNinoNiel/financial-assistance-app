@@ -23,6 +23,7 @@ import {
   GRANTEE_STATUS_LABEL,
 } from "./fields";
 import { ReportTable, renderReportPdf, renderReportXlsx } from "./render";
+import { getFinalizedRanking } from "../sponsorship/service";
 import {
   countAwardedBySponsorshipRepo,
   countGranteesBySponsorshipRepo,
@@ -607,4 +608,76 @@ export const getSponsorsReport = async (
     rows: clean,
   };
   return exportFile(ctx, "sponsors", f, table, "available-sponsors", { availability });
+};
+
+// ---------------------------------------------------------------------------
+// Finalized ranking (AHP + TOPSIS snapshot)
+// ---------------------------------------------------------------------------
+
+const round = (value: number | null | undefined, digits = 4) =>
+  value === null || value === undefined ? null : Number(value.toFixed(digits));
+
+/**
+ * The active finalized ranking of one sponsorship as PDF or XLSX: rank, applicant, each
+ * criterion's raw value, S+, S- and the closeness score, with the AHP weights and CR in the
+ * header. XLSX also carries each criterion's weighted normalized value.
+ */
+export const getRankingReport = async (
+  authHeader: string,
+  sponsorshipId: string,
+  format: "pdf" | "xlsx",
+): Promise<ReportResult> => {
+  const ctx = await getContext(authHeader);
+  const ranking = await getFinalizedRanking(sponsorshipId);
+  if (!ranking) throw new Error(VALIDATION_MESSAGES.RANKING_REPORT_NOT_FINALIZED);
+  const [sponsorship] = await findSponsorshipsByIdRepo(prisma, [uuidToBinary(sponsorshipId)]);
+
+  const criterionColumns = ranking.criteria.flatMap((c, i) => {
+    const raw = { key: `c${i}_raw`, label: c.label || c.name, type: "number" as const, weight: 0.9 };
+    const weighted = { key: `c${i}_weighted`, label: `${c.label || c.name} (weighted)`, type: "number" as const, weight: 0.9 };
+    return format === "xlsx" ? [raw, weighted] : [raw];
+  });
+  const columns = [
+    { key: "rank", label: "Rank", type: "number" as const, weight: 0.5 },
+    { key: "name", label: "Applicant", weight: 2 },
+    { key: "appId", label: "Application No.", weight: 1.2 },
+    ...criterionColumns,
+    { key: "sPlus", label: "S+", type: "number" as const, weight: 0.8 },
+    { key: "sMinus", label: "S-", type: "number" as const, weight: 0.8 },
+    { key: "score", label: "Score (Ci)", type: "number" as const, weight: 0.9 },
+  ];
+
+  const rows = ranking.results.map((r) => {
+    const row: Record<string, any> = {
+      rank: r.rank, name: r.name, appId: r.appId,
+      sPlus: round(r.sPlus), sMinus: round(r.sMinus), score: round(r.score),
+    };
+    ranking.criteria.forEach((c, i) => {
+      row[`c${i}_raw`] = r.breakdown?.[c.name]?.raw ?? null;
+      row[`c${i}_weighted`] = round(r.breakdown?.[c.name]?.weighted);
+    });
+    return row;
+  });
+
+  const weightLine = ranking.criteria
+    .map((c) => `${c.label || c.name} ${round(c.weight, 3)} (${c.preference === "MIN" ? "lower is better" : "higher is better"})`)
+    .join("; ");
+  const table: ReportTable = {
+    title: "Ranking Results",
+    filterLines: [
+      `Sponsorship: ${sponsorship ? `${sponsorship.name} · Batch ${sponsorship.batch_number}` : sponsorshipId}`,
+      `Finalized: ${toManilaDateString(new Date(ranking.finalizedAt))}`,
+      `Consistency ratio (CR): ${round(ranking.consistency.cr, 3)} (consistent when 0.10 or less)`,
+      `AHP weights: ${weightLine}`,
+    ],
+    generatedBy: await generatedBy(ctx),
+    generatedAt: new Date(),
+    columns,
+    rows,
+    pageSize: columns.length > 9 ? "LEGAL" : "A4",
+  };
+  const filters: ReportFilters = {
+    sponsorshipIds: [sponsorshipId], academicYear: null, semester: null, yearLevels: [], format, offset: 0, limit: rows.length,
+  };
+  return exportFile(ctx, "ranking", filters, table, "ranking-results", { rankingResultId: ranking.id });
 };

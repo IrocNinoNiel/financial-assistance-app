@@ -408,6 +408,7 @@ model sponsorship {
   criterion              sponsorshipCriterion[]
   pairwise               sponsorshipCriteriaPairwise[]
   dtsTracks              dtsTrack[]
+  rankingResults         rankingResult[]
 
   @@map("sponsorships")
 }
@@ -935,4 +936,44 @@ enum dts_history_action {
   FORWARDED
   RETURNED
   DONE
+}
+
+// Frozen ranking ("Finalize ranking"): the AHP weights, consistency and every applicant's TOPSIS
+// breakdown at the time of finalizing. Re-finalizing keeps history; one is active per sponsorship.
+model rankingResult {
+  id                Bytes    @id @default(dbgenerated("(UUID_TO_BIN(UUID()))")) @db.Binary(16)
+  sponsorship_id    Bytes    @db.Binary(16)
+  // [{ id, name, label, preference, weight }]
+  criteria          Json
+  consistency_ratio Float
+  lambda_max        Float
+  is_active         Boolean  @default(true)
+  finalized_at      DateTime @default(now())
+  finalized_by      Bytes    @db.Binary(16)
+
+  sponsorship sponsorship          @relation(fields: [sponsorship_id], references: [id])
+  entries     rankingResultEntry[]
+
+  @@index([sponsorship_id, is_active])
+  @@map("ranking_results")
+}
+
+model rankingResultEntry {
+  id                Bytes   @id @default(dbgenerated("(UUID_TO_BIN(UUID()))")) @db.Binary(16)
+  ranking_result_id Bytes   @db.Binary(16)
+  student_id        Bytes   @db.Binary(16)
+  app_id            String? @db.VarChar(255)
+  student_name      String  @db.VarChar(255)
+  rank              Int
+  score             Float
+  s_plus            Float
+  s_minus           Float
+  // { [criterionName]: { raw, normalized, weighted } }
+  breakdown         Json
+
+  rankingResult rankingResult @relation(fields: [ranking_result_id], references: [id], onDelete: Cascade)
+
+  @@index([ranking_result_id])
+  @@index([student_id])
+  @@map("ranking_result_entries")
 }

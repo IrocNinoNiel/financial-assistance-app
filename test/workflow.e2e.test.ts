@@ -167,6 +167,12 @@ describe('E2E: full sponsorship application workflow (real faa-db)', () => {
   });
 
   it('3) student applies to the sponsorship (starts at POOLING/PENDING_POOLING)', async () => {
+    // Applying requires an answer to "do you have another scholarship?" (profile field).
+    await prisma.student.update({
+      where: { id: (await import('../utils')).uuidToBinary(ctx.studentId!) },
+      data: { has_external_scholarship: false },
+    });
+
     const res = await bearer(
       request(app).post('/api/v1/sponsorships/student'),
       studentToken,
@@ -223,6 +229,43 @@ describe('E2E: full sponsorship application workflow (real faa-db)', () => {
       APPLICATION_STAGE.RANKING_SELECTION,
       APPLICATION_STATUS.PENDING_RANKING_SELECTION,
     );
+  });
+
+  it('6a) marking RANKED is refused until a finalized ranking includes the student', async () => {
+    const res = await bearer(
+      request(app).put(
+        `/api/v1/sponsorships/coordinator/students/${ctx.studentId}/status`,
+      ),
+      coordinatorToken,
+    ).send({
+      sponsorshipId: ctx.sponsorshipId,
+      appStage: APPLICATION_STAGE.RANKING_SELECTION,
+      appStatus: APPLICATION_STATUS.RANKED,
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.text).toContain('Finalize the ranking');
+    await expectStage(APPLICATION_STAGE.RANKING_SELECTION, APPLICATION_STATUS.PENDING_RANKING_SELECTION);
+
+    // Stand in for "Finalize ranking": this test sets up no criteria, so write the
+    // snapshot directly rather than computing one.
+    const { uuidToBinary } = await import('../utils');
+    const admin = await prisma.user.findFirst({ where: { email: 'admin@gmail.com' } });
+    await prisma.rankingResult.create({
+      data: {
+        sponsorship_id: uuidToBinary(ctx.sponsorshipId!),
+        criteria: [],
+        consistency_ratio: 0,
+        lambda_max: 0,
+        finalized_by: admin!.id,
+        entries: {
+          create: [{
+            student_id: uuidToBinary(ctx.studentId!), student_name: 'E2E Student', rank: 1,
+            score: 1, s_plus: 0, s_minus: 0, breakdown: {},
+          }],
+        },
+      },
+    });
   });
 
   it('6) coordinator advances RANKING_SELECTION -> FINAS_PROPER (RANKED -> AWARDED, award number assigned)', async () => {

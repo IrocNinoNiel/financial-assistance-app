@@ -1,8 +1,9 @@
-import { ACADEMIC_STRANDS, APPLICATION_STAGE, FIXED_PREFERENCE_COLUMNS, APPLICATION_STATUS, AuthPayload, AWARD_HONORS, ColumnEnum, error, EvaluationStatus, extractUserFromToken, LoginRequest, RegisterRequest, STATUSES_REQUIRING_REMARKS, TableColumnMap, TableEnum, VALIDATION_MESSAGES } from "../utils";
+import { ACADEMIC_STRANDS, APPLICATION_STAGE, FIXED_PREFERENCE_COLUMNS, formatMessage, APPLICATION_STATUS, AuthPayload, AWARD_HONORS, ColumnEnum, error, EvaluationStatus, extractUserFromToken, LoginRequest, RegisterRequest, STATUSES_REQUIRING_REMARKS, TableColumnMap, TableEnum, VALIDATION_MESSAGES } from "../utils";
 import { NextFunction, Request, RequestHandler, Response } from "express";
 import ResponseHandler from "../response/response";
 import { validationResult, body, param } from "express-validator";
 import { siblings_sibling_status, sponsorship_status } from "@prisma/client";
+import { buildPairwiseMatrix, calculateConsistency, missingPairs } from "../utils/ranking";
 import { checkEmailExists, checkRole, checkUsernameExists, getUserRole } from "../authentication/service";
 import { doesStudentExist, getOneStudent, getOneStudentUsingUserId, isEmailTakenByAnotherStudent } from "../student/service";
 import { query } from "express-validator";
@@ -1247,6 +1248,30 @@ export const validateUpdateCriterionPayload = [
         ) {
           return Promise.reject(VALIDATION_MESSAGES.PAIRWISE_VALUE_INVALID);
         }
+
+        if (pair.criteriaNameA === pair.criteriaNameB) {
+          return Promise.reject(VALIDATION_MESSAGES.PAIRWISE_SAME_CRITERION);
+        }
+      }
+
+      // AHP needs a complete matrix: every pair compared exactly once.
+      const missing = missingPairs(criteriaNames, pairwise);
+      const uniquePairs = new Set(pairwise.map((p: any) => [p.criteriaNameA, p.criteriaNameB].sort().join('\u0000')));
+      if (missing.length > 0 || uniquePairs.size !== pairwise.length) {
+        return Promise.reject(formatMessage(VALIDATION_MESSAGES.PAIRWISE_INCOMPLETE, {
+          pairs: missing.map(([a, b]) => `"${a}" vs "${b}"`).join(', ') || 'none (a pair is repeated)',
+        }));
+      }
+
+      // Block contradictory comparisons (consistency ratio above 0.10).
+      const consistency = calculateConsistency(buildPairwiseMatrix(criteriaNames, pairwise), criteriaNames);
+      if (!consistency.isConsistent && consistency.worstPair) {
+        const { criterionA, criterionB, given, implied } = consistency.worstPair;
+        return Promise.reject(formatMessage(VALIDATION_MESSAGES.PAIRWISE_INCONSISTENT, {
+          cr: consistency.cr.toFixed(2), a: criterionA, b: criterionB,
+          given: given >= 1 ? given : `1/${Math.round(1 / given)}`,
+          implied: implied >= 1 ? implied.toFixed(1) : `1/${(1 / implied).toFixed(1)}`,
+        }));
       }
       return true;
     }),
@@ -1490,6 +1515,12 @@ const isReportSponsorshipIds = (value: unknown) => {
 };
 
 const REPORT_FORMATS = ['json', 'pdf', 'xlsx'];
+
+export const validateRankingReport = [
+  param('sponsorshipId').isUUID().withMessage(VALIDATION_MESSAGES.SPONSORSHIP_ID_NOT_FOUND),
+  query('format').optional({ values: 'falsy' }).isIn(['pdf', 'xlsx']).withMessage(VALIDATION_MESSAGES.RANKING_REPORT_FORMAT_INVALID),
+  validateErrors,
+];
 const REPORT_GRANTEE_TYPES = ['all', 'active', 'delisted', 'graduated'];
 
 export const validateReportQuery = [

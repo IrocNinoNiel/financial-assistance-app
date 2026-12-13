@@ -1,7 +1,7 @@
 import { Response, Router } from "express";
 import { ResponseHandler } from "../response";
 import { allowRoles } from "../middleware/authentication";
-import { validateReportAdhoc, validateReportQuery } from "../middleware/validation";
+import { validateRankingReport, validateReportAdhoc, validateReportQuery } from "../middleware/validation";
 import {
   GranteeType,
   ReportResult,
@@ -11,6 +11,7 @@ import {
   getAdhocReport,
   getGranteeReport,
   getSponsorsReport,
+  getRankingReport,
 } from "./service";
 
 // JSON goes through ResponseHandler; PDF/XLSX are binary downloads streamed
@@ -65,6 +66,16 @@ export default () => {
     try {
       const result = await getAdhocReport(req.headers.authorization, adhocFromBody(req.body, req.query));
       send(req, res, result);
+    } catch (err) {
+      ResponseHandler.invalidRequest(req, res, err.message);
+    }
+  });
+
+  // Finalized ranking of one sponsorship, as a PDF or Excel file. Admins and coordinators only.
+  reportAPI.get("/ranking/:sponsorshipId", allowRoles("system admin", "financial assistance coordinator"), validateRankingReport, async (req, res) => {
+    try {
+      const format = String(req.query.format ?? "pdf").toLowerCase() as "pdf" | "xlsx";
+      send(req, res, await getRankingReport(req.headers.authorization, req.params.sponsorshipId, format));
     } catch (err) {
       ResponseHandler.invalidRequest(req, res, err.message);
     }

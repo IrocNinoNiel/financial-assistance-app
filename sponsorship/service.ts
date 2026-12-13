@@ -138,12 +138,13 @@ import {
   UpdateStudentStatusRequest,
 } from "../utils/types";
 import { getStudentCollegeSchoolRepo } from "../student/repository";
-import { findOpenSponsorshipIdsRepo, getEligibilitySponsorshipRepo, getEligibilityStudentRepo, updateSponsorshipStatusRepo } from "./repository";
+import { createRankingResultRepo, findOpenSponsorshipIdsRepo, getActiveRankingResultRepo, getEligibilitySponsorshipRepo, getEligibilityStudentRepo, isStudentInActiveRankingRepo, updateSponsorshipStatusRepo } from "./repository";
 import { Eligibility, EligibilityStudent, evaluateEligibility } from "./eligibility";
 import { sponsorship_status } from "@prisma/client";
 import { getAllFileOfStudent, getBulkFileOfStudents } from "../file/service";
 import { countApplicantsAlreadyApproved, getSponsorshipLimit } from "../user/repository";
-import { calculateAHPWeights, topsis } from "../utils/ranking";
+import { buildPairwiseMatrix, calculateAHPWeights, calculateConsistency, missingPairs, PairwiseInput, topsis } from "../utils/ranking";
+import { formatMessage, VALIDATION_MESSAGES } from "../utils/constant";
 import { Console } from "console";
 const prisma = new PrismaClient({
   log: ["query", "info", "warn", "error"],
@@ -524,7 +525,27 @@ export const getOneSponsorship = async (
 
   const pairwiseData: SponsorshipCriteriaPairwise[] = await getAllSponsorshipCriterionPairwiseRepo(sponsorshipId, prisma);
 
-  return toSponsorshipResponse(data, pairwiseData);
+  return { ...toSponsorshipResponse(data, pairwiseData), consistency: summarizeConsistency(pairwiseData) };
+};
+
+/** Consistency of the saved comparisons, for the criteria screen's badge. Null when none are saved. */
+const summarizeConsistency = (pairwise: SponsorshipCriteriaPairwise[]): SponsorshipResponse['consistency'] => {
+  if (!pairwise || pairwise.length === 0) return null;
+  const pairs: PairwiseInput[] = pairwise.map((p: any) => ({
+    criteriaNameA: p.sponsorship_criterion_name_a,
+    criteriaNameB: p.sponsorship_criterion_name_b,
+    value: p.value,
+  }));
+  const names = Array.from(new Set(pairs.flatMap((p) => [p.criteriaNameA, p.criteriaNameB])));
+  const complete = missingPairs(names, pairs).length === 0;
+  const result = calculateConsistency(buildPairwiseMatrix(names, pairs), names);
+  return {
+    complete,
+    cr: result.cr,
+    isConsistent: complete && result.isConsistent,
+    worstPair: result.worstPair,
+    weights: Object.fromEntries(names.map((n, i) => [n, result.weights[i]])),
+  };
 };
 
 export const adjustStudentEligibilityStatus = async (
@@ -535,6 +556,14 @@ export const adjustStudentEligibilityStatus = async (
   const userDetails = extractUserFromToken(authHeader);
   const userId = userDetails.userId;
   let awardNumber: string = null;
+
+  // Awarding from the ranking stage must follow a finalized (frozen) ranking that includes
+  // this student, so every award can be traced back to a saved result.
+  if (details.appStage == APPLICATION_STAGE.RANKING_SELECTION && details.appStatus == APPLICATION_STATUS.RANKED) {
+    if (!(await isStudentInActiveRankingRepo(details.sponsorshipId, studentId, prisma))) {
+      throw new Error(VALIDATION_MESSAGES.RANKING_NOT_FINALIZED);
+    }
+  }
 
   const next = progressionMap[details.appStage]?.[details.appStatus];
   if (next) {
@@ -691,59 +720,95 @@ export const getAllCriterionCustomInputValue = async( params: QueryParams ): Pro
   return result.map(e => toCustomInputResponse(e));
 }
 
-export const rankStudent = async( sponsorshipId: string, ): Promise<SawScoreType[]> => {
-  // pairwise
+export type RankingCriterion = {
+  id: string;
+  name: string;
+  label: string;
+  preference: Preference;
+  /** AHP weight (sums to 1 across criteria). */
+  weight: number;
+};
 
-  const pairwiseMatrix: PairwiseMatrixEntry[] = await getPairwiseMatrixRepo( sponsorshipId, prisma );
+export type RankingRow = SawScoreType & { appId: string };
 
-  console.log('Pariwise matrix', pairwiseMatrix);
+export type RankingComputation = {
+  sponsorshipId: string;
+  criteria: RankingCriterion[];
+  consistency: { n: number; lambdaMax: number; ci: number; ri: number; cr: number };
+  results: RankingRow[];
+};
 
-  const pairwiseMatrixConverted: CriteriaPairwiseConverted[] = pairwiseMatrix.map( e => toCriteriaPairwiseConverted( e ));
-
-  console.log("pairwiseMatrixConverted 123", pairwiseMatrixConverted);
-
-  const pairwise: PairwiseMatrixResult = generatePairwiseMatrix(pairwiseMatrixConverted);
-
-  console.log("pairwise 123", pairwise);
-
-  const weights: number[] = calculateAHPWeights(pairwise.matrix);
-
-  // 2) extract the ordered list of criterion-A names
-  const criterionNameInOrder: string[] = pairwise.criteriaOrder.map(
-    entry => entry.criterionAName
-  );
-
-  console.log("Criterion name in order", criterionNameInOrder);
-  
-  const isBenefit: boolean[] = pairwise.criteriaOrder.map(
-    entry => entry.preference === Preference.MAX
-  );
-  
-  // get student applicants
-  const applicants: QualifiedApplicants[] = await getQualifiedApplicants( sponsorshipId, prisma );
-
-  if(applicants.length == 0) {
-    return [];
+/**
+ * Runs AHP + TOPSIS for the applicants waiting in RANKING_SELECTION. Refuses to rank when the
+ * pairwise comparisons are missing, incomplete or inconsistent (CR > 0.10).
+ */
+export const computeRanking = async (sponsorshipId: string): Promise<RankingComputation> => {
+  const entries: PairwiseMatrixEntry[] = await getPairwiseMatrixRepo(sponsorshipId, prisma);
+  if (entries.length === 0) {
+    throw new Error(VALIDATION_MESSAGES.RANKING_NO_CRITERIA);
   }
 
-  const applicantsConverted: QualifiedApplicantsConverted[] = applicants.map( e => toConvertedQualifiedApplicants( e ));
+  // Each criterion keeps its OWN data source / formula / preference, whichever side of a pair
+  // it first appears on.
+  const byName = new Map<string, CriteriaPairwiseConverted & { label: string }>();
+  const addCriterion = (name: string, c: PairwiseMatrixEntry['criterion_a']) => {
+    if (!byName.has(name)) {
+      byName.set(name, {
+        criterionAId: binaryToUuid(c.id), criterionAName: name, criterionBId: '', criterionBName: '', value: 0,
+        dataSource: c.data_source, formulaType: c.formula_type, preference: c.preference, label: c.label,
+      });
+    }
+  };
+  for (const e of entries) {
+    addCriterion(e.sponsorship_criterion_name_a, e.criterion_a);
+    addCriterion(e.sponsorship_criterion_name_b, e.criterion_b);
+  }
+  const criteriaOrder = Array.from(byName.values());
+  const names = criteriaOrder.map((c) => c.criterionAName);
+  const pairs: PairwiseInput[] = entries.map((e) => ({
+    criteriaNameA: e.sponsorship_criterion_name_a,
+    criteriaNameB: e.sponsorship_criterion_name_b,
+    value: e.value,
+  }));
 
-  const processedApplicants: Record<string, any>[] = await processApplicantsData(applicantsConverted, pairwise.criteriaOrder);
+  if (missingPairs(names, pairs).length > 0) {
+    throw new Error(VALIDATION_MESSAGES.RANKING_INCOMPLETE);
+  }
+  const consistency = calculateConsistency(buildPairwiseMatrix(names, pairs), names);
+  if (!consistency.isConsistent) {
+    throw new Error(formatMessage(VALIDATION_MESSAGES.RANKING_INCONSISTENT, { cr: consistency.cr.toFixed(2) }));
+  }
 
-  console.log("Processed Applicants", processedApplicants);
-  console.debug("Applicants: ", applicantsConverted);
-  console.debug("Pairwise matrix", pairwise.matrix);
-  console.debug("Criterion to be used", criterionNameInOrder);
-  console.debug("AHP Criteria Weights:", weights);
-  console.debug("Criteria Order", pairwise.criteriaOrder);
-  console.debug("Min/Max value", isBenefit);
+  const criteria: RankingCriterion[] = criteriaOrder.map((c, i) => ({
+    id: c.criterionAId, name: c.criterionAName, label: c.label, preference: c.preference, weight: consistency.weights[i],
+  }));
+  const summary = {
+    n: consistency.n, lambdaMax: consistency.lambdaMax, ci: consistency.ci, ri: consistency.ri, cr: consistency.cr,
+  };
 
-  // final rankings
-  const rankedApplicants: SawScoreType[] = topsis(processedApplicants, criterionNameInOrder, isBenefit, weights);
-  console.debug("Final Rankings:", rankedApplicants);
+  const applicants: QualifiedApplicants[] = await getQualifiedApplicants(sponsorshipId, prisma);
+  if (applicants.length === 0) {
+    return { sponsorshipId, criteria, consistency: summary, results: [] };
+  }
+  const applicantsConverted: QualifiedApplicantsConverted[] = applicants.map((e) => toConvertedQualifiedApplicants(e));
+  const appIdByStudent = new Map(applicantsConverted.map((a) => [a.studentId, a.appId]));
 
-  return rankedApplicants;
-}
+  const processedApplicants: Record<string, any>[] = await processApplicantsData(applicantsConverted, criteriaOrder);
+  const isBenefit = criteriaOrder.map((c) => c.preference === Preference.MAX);
+  const ranked = topsis(processedApplicants, names, isBenefit, consistency.weights);
+
+  return {
+    sponsorshipId,
+    criteria,
+    consistency: summary,
+    results: ranked.map((row) => ({ ...row, appId: appIdByStudent.get(row.id) ?? null })),
+  };
+};
+
+/** Live ranking rows (kept as an array for the existing ranking screen). */
+export const rankStudent = async (sponsorshipId: string): Promise<SawScoreType[]> => {
+  return (await computeRanking(sponsorshipId)).results;
+};
 
 /**
  * Updates the sponsorship criterion along with required columns and pairwise data.
@@ -1246,70 +1311,6 @@ const processApplicantsData = async (
   return applicantsDetails;
 }
 
-function generatePairwiseMatrix(
-  data: CriteriaPairwiseConverted[]
-): PairwiseMatrixResult {
-  // 1. Extract unique names but *also* keep a reference to one object
-  const map = new Map<string, CriteriaPairwiseConverted>();
-
-  data.forEach(item => {
-    if (!map.has(item.criterionAName)) 
-      map.set(item.criterionAName, { 
-        criterionAId: item.criterionAId,
-        criterionAName: item.criterionAName,
-        criterionBId: item.criterionBId,        // you might need to pick which B-fields make sense here
-        criterionBName: item.criterionBName,    // or omit B-fields if irrelevant
-        value: item.value,
-        dataSource: item.dataSource,
-        formulaType: item.formulaType,
-        preference: item.preference,
-      }
-    );
-
-    // Add criterion B if not yet added
-    if (!map.has(item.criterionBName)) {
-      map.set(item.criterionBName, {
-        criterionAId: item.criterionBId,
-        criterionAName: item.criterionBName,
-        dataSource: item.dataSource,
-        formulaType: item.formulaType,
-        preference: item.preference,
-      } as CriteriaPairwiseConverted);
-    }
-  });
-
-  const criteriaOrder = Array.from(map.values());
-
-  // 2. Build index map from names
-  const indexMap = Object.fromEntries(
-    criteriaOrder.map((c, i) => [c.criterionAName, i])
-  );
-
-  console.log('criterioORder', criteriaOrder);
-  console.log('index map', indexMap);
-  // 3. Initialize & fill your matrix exactly as before
-  const size = criteriaOrder.length;
-  const matrix: number[][] = Array.from({ length: size }, (_, i) =>
-    Array.from({ length: size }, (_, j) => (i === j ? 1 : 0))
-  );
-
-  console.log(data);
-  console.log(indexMap);
-
-  for (const item of data) {
-    const i = indexMap[item.criterionAName];
-    const j = indexMap[item.criterionBName];
-
-    console.log(i,j);
-
-    if (i === j) continue;
-    matrix[i][j] = item.value;
-    matrix[j][i] = 1 / item.value;
-  }
-
-  return { criteriaOrder, matrix };
-}
-
 function normalizeSAW(data: Record<string, any>[], criteria: string[], isBenefit: boolean[]): number[][] {
     return criteria.map((criterion, index) => {
         const values: number[] = data.map(applicant => {
@@ -1367,4 +1368,71 @@ export const updateSponsorshipStatus = async (
   const { userId } = extractUserFromToken(authHeader);
   const result = await updateSponsorshipStatusRepo(sponsorshipId, status, userId, prisma);
   return { sponsorshipId: binaryToUuid(result.id), status: result.status };
+};
+
+export type RankingSnapshot = {
+  id: string;
+  sponsorshipId: string;
+  finalizedAt: string;
+  finalizedBy: string;
+  criteria: RankingCriterion[];
+  consistency: { cr: number; lambdaMax: number };
+  results: {
+    rank: number; studentId: string; appId: string | null; name: string;
+    score: number; sPlus: number; sMinus: number;
+    breakdown: Record<string, { raw: number; normalized: number; weighted: number }>;
+  }[];
+};
+
+const toRankingSnapshot = (r: any): RankingSnapshot => ({
+  id: binaryToUuid(r.id),
+  sponsorshipId: binaryToUuid(r.sponsorship_id),
+  finalizedAt: new Date(r.finalized_at).toISOString(),
+  finalizedBy: binaryToUuid(r.finalized_by),
+  criteria: r.criteria,
+  consistency: { cr: r.consistency_ratio, lambdaMax: r.lambda_max },
+  results: (r.entries ?? []).map((e: any) => ({
+    rank: e.rank,
+    studentId: binaryToUuid(e.student_id),
+    appId: e.app_id ?? null,
+    name: e.student_name,
+    score: e.score,
+    sPlus: e.s_plus,
+    sMinus: e.s_minus,
+    breakdown: e.breakdown,
+  })),
+});
+
+/** Live ranking with weights, consistency and the full per-criterion breakdown (not saved). */
+export const previewRanking = async (sponsorshipId: string): Promise<RankingComputation> => computeRanking(sponsorshipId);
+
+/**
+ * Freezes the current ranking: recomputes it and stores weights, consistency and every row.
+ * Replaces the previous active snapshot (which is kept as history).
+ */
+export const finalizeRanking = async (sponsorshipId: string, authHeader: string): Promise<RankingSnapshot> => {
+  const { userId } = extractUserFromToken(authHeader);
+  const ranking = await computeRanking(sponsorshipId);
+  if (ranking.results.length === 0) {
+    throw new Error(VALIDATION_MESSAGES.RANKING_NO_APPLICANTS);
+  }
+
+  const saved = await prisma.$transaction(async (tx) => createRankingResultRepo(tx, {
+    sponsorshipId,
+    criteria: ranking.criteria,
+    consistencyRatio: ranking.consistency.cr,
+    lambdaMax: ranking.consistency.lambdaMax,
+    finalizedBy: userId,
+    entries: ranking.results.map((r) => ({
+      studentId: r.id, appId: r.appId, studentName: r.name, rank: r.rank,
+      score: r.score, sPlus: r.sPlus, sMinus: r.sMinus, breakdown: r.breakdown,
+    })),
+  }));
+  return toRankingSnapshot(saved);
+};
+
+/** The active finalized ranking, or null if none has been finalized. */
+export const getFinalizedRanking = async (sponsorshipId: string): Promise<RankingSnapshot | null> => {
+  const result = await getActiveRankingResultRepo(sponsorshipId, prisma);
+  return result ? toRankingSnapshot(result) : null;
 };
