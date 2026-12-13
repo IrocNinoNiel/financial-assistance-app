@@ -49,6 +49,7 @@ describe('isSponsorshipOpen', () => {
     const where = __mockPrisma.sponsorship.findMany.mock.calls[0][0].where;
     expect(where.status).toBe('OPEN');
     expect(where.record_status).toBe(true);
+    expect(where.is_active).toBe(true);
   });
 
   it('is open while application-list applicants are below the slot count', async () => {
@@ -107,6 +108,39 @@ describe('PATCH /api/v1/sponsorships/coordinator/:id/status', () => {
   });
 });
 
+describe('PATCH /api/v1/sponsorships/coordinator/:id/active', () => {
+  const patch = (isActive: unknown) =>
+    authed(request(app).patch(`/api/v1/sponsorships/coordinator/${SPONSORSHIP_ID}/active`)).send({ isActive });
+
+  it('turns the sponsorship inactive without touching its application status', async () => {
+    __mockPrisma.sponsorship.update.mockResolvedValue({ id: uuidToBinary(SPONSORSHIP_ID), is_active: false });
+
+    const res = await patch(false);
+
+    expect(res.status).toBeLessThan(300);
+    const args = __mockPrisma.sponsorship.update.mock.calls[0][0];
+    expect(args.data).toEqual({ is_active: false, updated_by: uuidToBinary(USER_ID) });
+    expect(res.body.data).toEqual({ sponsorshipId: SPONSORSHIP_ID, isActive: false });
+  });
+
+  it('rejects a non-boolean value', async () => {
+    const res = await patch('yes');
+
+    expect(res.status).toBe(400);
+    expect(res.text).toContain('isActive must be true or false');
+    expect(__mockPrisma.sponsorship.update).not.toHaveBeenCalled();
+  });
+
+  it('is not available to students', async () => {
+    __mockPrisma.user.findUnique.mockResolvedValue({ role: { name: 'student' } });
+
+    const res = await patch(true);
+
+    expect(res.status).toBe(400);
+    expect(__mockPrisma.sponsorship.update).not.toHaveBeenCalled();
+  });
+});
+
 describe('GET /api/v1/sponsorships/coordinator filters', () => {
   it('openOnly=true limits the list to open sponsorships', async () => {
     __mockPrisma.sponsorship.findMany
@@ -122,7 +156,7 @@ describe('GET /api/v1/sponsorships/coordinator filters', () => {
   it('filters by batch_number', async () => {
     await authed(request(app).get('/api/v1/sponsorships/coordinator?batch_number=2'));
 
-    expect(__mockPrisma.sponsorship.findMany.mock.calls[0][0].where.batch_number).toBe(2);
+    expect(__mockPrisma.sponsorship.findMany.mock.calls.at(-1)[0].where.batch_number).toBe(2);
   });
 
   it('maps the legacy status=active filter to OPEN', async () => {
@@ -182,5 +216,13 @@ describe('sponsorship display name', () => {
     const res = toSponsorshipResponse({ id: uuidToBinary(SPONSORSHIP_ID), name: 'CEPALCO Scholarship', batch_number: 2 });
 
     expect(res.displayName).toBe('CEPALCO Scholarship — Batch 2');
+  });
+
+  it('defaults to active with an Application Closed badge unless the open rule says otherwise', () => {
+    const row = { id: uuidToBinary(SPONSORSHIP_ID), name: 'S', batch_number: 1 };
+
+    expect(toSponsorshipResponse(row)).toMatchObject({ isActive: true, applicationOpen: false, applicationStatusLabel: 'Application Closed' });
+    expect(toSponsorshipResponse({ ...row, is_active: false }, [], false).isActive).toBe(false);
+    expect(toSponsorshipResponse(row, [], true).applicationStatusLabel).toBe('Application Open');
   });
 });

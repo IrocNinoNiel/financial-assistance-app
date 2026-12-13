@@ -18,8 +18,35 @@ describe('GET /api/v1/public/sponsorships', () => {
     const res = await request(app).get('/api/v1/public/sponsorships');
 
     expect(res.status).toBe(200);
-    // One query for the open-sponsorship rule, one for the page itself.
-    expect(__mockPrisma.sponsorship.findMany).toHaveBeenCalledTimes(2);
+    // Empty page: no follow-up query for the open/closed badge.
+    expect(__mockPrisma.sponsorship.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists only active, not-completed sponsorships, open or closed for applications', async () => {
+    await request(app).get('/api/v1/public/sponsorships');
+
+    const where = __mockPrisma.sponsorship.findMany.mock.calls[0][0].where;
+    expect(where.is_active).toBe(true);
+    expect(where.status).toEqual({ not: 'COMPLETED' });
+    expect(where.id).toBeUndefined();
+  });
+
+  it('badges each sponsorship Application Open / Application Closed', async () => {
+    const OPEN_ID = '22222222-3333-4444-8555-666666666666';
+    const CLOSED_ID = '33333333-4444-4555-8666-777777777777';
+    const { uuidToBinary } = require('../utils');
+    const row = (id: string, status: string) => ({ id: uuidToBinary(id), name: 'S', batch_number: 1, slot: 5, status });
+    __mockPrisma.sponsorship.findMany
+      .mockResolvedValueOnce([row(OPEN_ID, 'OPEN'), row(CLOSED_ID, 'CLOSED')]) // the page
+      .mockResolvedValueOnce([{ id: uuidToBinary(OPEN_ID), slot: 5 }]); // open-rule candidates
+    __mockPrisma.sponsorship.count.mockResolvedValue(2);
+    __mockPrisma.sponsorshipApplication.groupBy.mockResolvedValue([]);
+
+    const res = await request(app).get('/api/v1/public/sponsorships');
+
+    const byId = Object.fromEntries(res.body.data.data.map((s: any) => [s.id, s]));
+    expect(byId[OPEN_ID]).toMatchObject({ applicationOpen: true, applicationStatusLabel: 'Application Open' });
+    expect(byId[CLOSED_ID]).toMatchObject({ applicationOpen: false, applicationStatusLabel: 'Application Closed' });
   });
 
   it('only ever queries ACTIVE sponsorships (no soft-deleted records leak publicly)', async () => {

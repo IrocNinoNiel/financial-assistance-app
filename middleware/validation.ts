@@ -844,6 +844,19 @@ export const validateUpdateSponsorshipStatus = [
   validateErrors
 ];
 
+export const validateUpdateSponsorshipActive = [
+  param('sponsorshipId').isUUID().withMessage(VALIDATION_MESSAGES.SPONSORSHIP_ID_NOT_FOUND)
+    .bail()
+    .custom(async (sponsorshipId) => {
+      if (await checkSponsorshipId(sponsorshipId)) {
+        return Promise.reject(VALIDATION_MESSAGES.SPONSORSHIP_ID_NOT_FOUND);
+      }
+    }),
+  body('isActive')
+    .isBoolean({ strict: true }).withMessage(VALIDATION_MESSAGES.SPONSORSHIP_IS_ACTIVE_INVALID),
+  validateErrors
+];
+
 export const validateQueryParams = [
 
   query('offset')

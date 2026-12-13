@@ -103,6 +103,12 @@ export interface SponsorshipResponse {
   fundAllocation: number,
   allowancePerStudent: number | null,
   status: string,
+  /** Setup Manager toggle: sponsor still participating. Inactive = hidden from the landing page. */
+  isActive: boolean;
+  /** Accepting applications right now: active, status OPEN and slots left. */
+  applicationOpen: boolean;
+  /** Badge text: "Application Open" / "Application Closed". */
+  applicationStatusLabel: string;
   allowExistingScholarship: boolean;
   /** AHP consistency of the saved pairwise comparisons (detail view only). */
   consistency?: {
@@ -132,6 +138,8 @@ export interface PublicSponsorshipResponse {
   durationTo: string,
   slot: number,
   status: string,
+  applicationOpen: boolean;
+  applicationStatusLabel: string;
   sponsorshipSchool: { schoolId: string, schoolName: string }[],
   sponsorshipRequirements: { fileId: string, fileName: string }[],
 }

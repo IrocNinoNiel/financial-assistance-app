@@ -3,7 +3,7 @@ import { Prisma, student, user, academicYear, sponsorship, EvaluationStatus, ann
 import { User } from "../authentication/model";
 import { AcademicYearRequest, AcademicYearResponse, AddressResponse, AnnouncementData, AnnouncementDataMinimal, AnnouncementPayloadString, applicants, ApplySponsorshipRequest, ApplySponsorshipResponse, Criteria, CriteriaPairwiseConverted, criterionCategoryResponse, CriterionCategoryWithCriterion, CustomInput, CustomInputResponse, DashboardStats, FileTypeResponse, FlattenedAnnouncementData, FlattenedAnnouncementDataMinimal, GetStudentFile, Pairwise, PairwiseMatrixEntry, PartialStudentUser, PublicSponsorshipResponse, QualifiedApplicants, QualifiedApplicantsConverted, RecordStatus, RegisterRequest, RequiredColumns, RoleResponse, ScheduleModified, ScheduleRequest, ScheduleResponse, SchoolPayload, SiblingRequest, SponsorshipApplicantsWithDetails, SponsorshipCriteriaPairwise, SponsorshipCriterionModel, SponsorshipRequest, SponsorshipResponse, StudentListResponse, StudentRequest, ToSponsorshipCriteriResponse, UpdateStudentStatus, UploadedAnnouncementFile, UserDetailsResponse, UserListResponse, UserResponse } from './types';
 import { binaryToUuid, uuidToBinary } from "./utils";
-import { APPLICATION_STAGE, APPLICATION_STATUS } from './constant';
+import { APPLICATION_STAGE, APPLICATION_STATUS, SPONSORSHIP_APPLICATION_LABEL } from './constant';
 
 /**
  * Coerce a request value to an integer for Prisma Int columns.
@@ -491,7 +491,14 @@ export function toFileTypeResponse( payload: any):FileTypeResponse {
 export const sponsorshipDisplayName = (name: string, batchNumber: number | null | undefined): string =>
   batchNumber ? `${name} — Batch ${batchNumber}` : name;
 
-export function toSponsorshipResponse( payload: any, pairwise: any[] = [] ): SponsorshipResponse {
+const applicationLabel = (open: boolean): string =>
+  open ? SPONSORSHIP_APPLICATION_LABEL.OPEN : SPONSORSHIP_APPLICATION_LABEL.CLOSED;
+
+/**
+ * `applicationOpen` must come from the open rule (findOpenSponsorshipIdsRepo): active, OPEN and
+ * slots left. Callers that did not check it get `false` ("Application Closed").
+ */
+export function toSponsorshipResponse( payload: any, pairwise: any[] = [], applicationOpen = false ): SponsorshipResponse {
   return {
     id: binaryToUuid(payload.id),
     name: payload.name,
@@ -511,6 +518,9 @@ export function toSponsorshipResponse( payload: any, pairwise: any[] = [] ): Spo
     fundAllocation: payload.fund_allocation,
     allowancePerStudent: payload.allowance_per_student ?? null,
     status: payload.status,
+    isActive: payload.is_active ?? true,
+    applicationOpen,
+    applicationStatusLabel: applicationLabel(applicationOpen),
     allowExistingScholarship: payload.allow_existing_scholarship ?? true,
     studentCount: payload._count?.sponsorshipApplication ?? 0,
     sponsorshipSchool: (payload.schools ?? []).map(item => ({
@@ -553,7 +563,7 @@ export function toSponsorshipResponse( payload: any, pairwise: any[] = [] ): Spo
   };
 }
 
-export function toPublicSponsorshipResponse( payload: any ): PublicSponsorshipResponse {
+export function toPublicSponsorshipResponse( payload: any, applicationOpen = false ): PublicSponsorshipResponse {
   return {
     id: binaryToUuid(payload.id),
     name: payload.name,
@@ -566,6 +576,8 @@ export function toPublicSponsorshipResponse( payload: any ): PublicSponsorshipRe
     durationTo: payload.duration_to ? payload.duration_to.toISOString() : null,
     slot: payload.slot,
     status: payload.status,
+    applicationOpen,
+    applicationStatusLabel: applicationLabel(applicationOpen),
     sponsorshipSchool: (payload.schools ?? []).map(item => ({
       schoolId: binaryToUuid(item.school_id),
       schoolName: item.school.school_name

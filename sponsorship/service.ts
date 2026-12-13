@@ -138,7 +138,7 @@ import {
   UpdateStudentStatusRequest,
 } from "../utils/types";
 import { getStudentCollegeSchoolRepo } from "../student/repository";
-import { createRankingResultRepo, findOpenSponsorshipIdsRepo, getActiveRankingResultRepo, getEligibilitySponsorshipRepo, getEligibilityStudentRepo, isStudentInActiveRankingRepo, updateSponsorshipStatusRepo } from "./repository";
+import { createRankingResultRepo, findOpenSponsorshipIdsRepo, getActiveRankingResultRepo, getEligibilitySponsorshipRepo, getEligibilityStudentRepo, isStudentInActiveRankingRepo, updateSponsorshipActiveRepo, updateSponsorshipStatusRepo } from "./repository";
 import { Eligibility, EligibilityStudent, evaluateEligibility } from "./eligibility";
 import { sponsorship_status } from "@prisma/client";
 import { getAllFileOfStudent, getBulkFileOfStudents } from "../file/service";
@@ -381,8 +381,9 @@ export const getAllSponsorship = async (
     record_status: RecordStatus.ACTIVE,
   };
 
+  const openIds = await openIdSet(whereCondition);
   if (params.openOnly) {
-    whereCondition.id = { in: await findOpenSponsorshipIdsRepo(prisma, whereCondition) };
+    whereCondition.id = { in: [...openIds].map(uuidToBinary) };
   }
 
   const data: GetAllSponsorshipType[] = await getAllSponsorshipRepo(
@@ -419,7 +420,7 @@ export const getAllSponsorship = async (
         app.student.files = filesByStudent[binaryToUuid(app.student.id)] || [];
       });
     }
-    return toSponsorshipResponse(item);
+    return toSponsorshipResponse(item, [], openIds.has(binaryToUuid(item.id)));
   });
 
   return result;
@@ -443,7 +444,7 @@ export const getAllAvailableSponsorship = async (
   const data = await getAllSponsorshipRepo(whereCondition, prisma, params);
 
   return data.map((item) => ({
-    ...toSponsorshipResponse(item),
+    ...toSponsorshipResponse(item, [], true),
     ...evaluateEligibility(student, {
       id: binaryToUuid(item.id),
       isOpen: true,
@@ -484,8 +485,11 @@ export const getAllPublicSponsorship = async (
   params: QueryParams
 ): Promise<PaginatedPublicSponsorshipResponse> => {
   const { data, total } = await getAllPublicSponsorshipRepo(prisma, params);
+  const openIds = data.length
+    ? await openIdSet({ id: { in: data.map((item) => item.id) } })
+    : new Set<string>();
   return {
-    data: data.map((item) => toPublicSponsorshipResponse(item)),
+    data: data.map((item) => toPublicSponsorshipResponse(item, openIds.has(binaryToUuid(item.id)))),
     total,
   };
 };
@@ -525,7 +529,9 @@ export const getOneSponsorship = async (
 
   const pairwiseData: SponsorshipCriteriaPairwise[] = await getAllSponsorshipCriterionPairwiseRepo(sponsorshipId, prisma);
 
-  return { ...toSponsorshipResponse(data, pairwiseData), consistency: summarizeConsistency(pairwiseData) };
+  const applicationOpen = await isSponsorshipOpen(sponsorshipId);
+
+  return { ...toSponsorshipResponse(data, pairwiseData, applicationOpen), consistency: summarizeConsistency(pairwiseData) };
 };
 
 /** Consistency of the saved comparisons, for the criteria screen's badge. Null when none are saved. */
@@ -1358,6 +1364,24 @@ export const getAllApplicantsByStage = async (
 export const isSponsorshipOpen = async (sponsorshipId: string): Promise<boolean> => {
   const ids = await findOpenSponsorshipIdsRepo(prisma, { id: uuidToBinary(sponsorshipId) });
   return ids.length > 0;
+};
+
+/** Uuids of the sponsorships matching `where` that are accepting applications right now. */
+const openIdSet = async (where: any = {}): Promise<Set<string>> =>
+  new Set((await findOpenSponsorshipIdsRepo(prisma, where)).map(binaryToUuid));
+
+/**
+ * Setup Manager "Active" toggle. Leaves `status` alone, so turning a sponsorship back on restores
+ * whether its applications were open or closed.
+ */
+export const updateSponsorshipActive = async (
+  sponsorshipId: string,
+  isActive: boolean,
+  authHeader: string
+): Promise<{ sponsorshipId: string; isActive: boolean }> => {
+  const { userId } = extractUserFromToken(authHeader);
+  const result = await updateSponsorshipActiveRepo(sponsorshipId, isActive, userId, prisma);
+  return { sponsorshipId: binaryToUuid(result.id), isActive: result.is_active };
 };
 
 export const updateSponsorshipStatus = async (

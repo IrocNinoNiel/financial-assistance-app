@@ -1,8 +1,8 @@
 import { Router } from "express";
-import { validateApplyScholarship, validateBulkCustomInputPayload, validateChangeStudentStatus, validateCustomInputPayload, validatedAppStageParams, validateGetAllCustomInput, validateQueryParams, validateSponsorship, validateSponsorshipId, validateStudentId, validateUpdateCriterionPayload, validateUpdateSponsorshipStatus } from "../middleware/validation";
+import { validateApplyScholarship, validateBulkCustomInputPayload, validateChangeStudentStatus, validateCustomInputPayload, validatedAppStageParams, validateGetAllCustomInput, validateQueryParams, validateSponsorship, validateSponsorshipId, validateStudentId, validateUpdateCriterionPayload, validateUpdateSponsorshipActive, validateUpdateSponsorshipStatus } from "../middleware/validation";
 import { ResponseHandler } from "../response";
 import { ApplySponsorshipRequest, ApplySponsorshipResponse, ConvertedGetAllApplicantsByStageResult, criterionCategoryResponse, CriterionPayload, CriterionResponse, CustomInput, CustomInputResponse, DataSourceTable, ERROR_MESSAGES, getQueryParams, PairwiseMatrixResult, QueryParams, SawScoreType, SponsorshipRequest, SponsorshipResponse, SUCCESS_MESSAGES, ToSponsorshipCriteriResponse, UpdateStudentStatusRequest, VALIDATION_MESSAGES } from "../utils";
-import { adjustStudentEligibilityStatus, applyToSponsorship, bulkUpsertCustomInput, cancelStudentApplication, checkRemainingSlot, checkSponsorshipLimit, createSponsorship, deleteOneSponsorship, getAllApplicantsByStage, getAllAvailableSponsorship, getAllCriterionCustomInputValue, getAllSponsorship, getAllStudentSponsorship, getCategoryCriterion, getDataSources, getOneSponsorship, getOneStudentSponsorship, rankStudent, updateSponsorship, updateSponsorshipCriterion, updateSponsorshipStatus, previewRanking, finalizeRanking, getFinalizedRanking } from "./service";
+import { adjustStudentEligibilityStatus, applyToSponsorship, bulkUpsertCustomInput, cancelStudentApplication, checkRemainingSlot, checkSponsorshipLimit, createSponsorship, deleteOneSponsorship, getAllApplicantsByStage, getAllAvailableSponsorship, getAllCriterionCustomInputValue, getAllSponsorship, getAllStudentSponsorship, getCategoryCriterion, getDataSources, getOneSponsorship, getOneStudentSponsorship, rankStudent, updateSponsorship, updateSponsorshipActive, updateSponsorshipCriterion, updateSponsorshipStatus, previewRanking, finalizeRanking, getFinalizedRanking } from "./service";
 import { allowRoles } from "../middleware/authentication";
 
 export default () => {
@@ -45,6 +45,19 @@ export default () => {
             const authHeader: string = req.headers.authorization;
             const { sponsorshipId } = req.params;
             const result = await updateSponsorshipStatus( sponsorshipId, req.body.status, authHeader );
+            ResponseHandler.updated(req, res, result);
+        } catch (err) {
+            ResponseHandler.invalidRequest(req,res , err.message);
+        }
+    });
+
+    // Setup Manager "Active" toggle: is the sponsor still participating? Inactive hides the
+    // sponsorship from the landing page and closes it for applications.
+    sponsorshipAPI.patch('/coordinator/:sponsorshipId/active', allowRoles('system admin', 'financial assistance coordinator' ), validateUpdateSponsorshipActive, async (req, res) => {
+        try {
+            const authHeader: string = req.headers.authorization;
+            const { sponsorshipId } = req.params;
+            const result = await updateSponsorshipActive( sponsorshipId, req.body.isActive, authHeader );
             ResponseHandler.updated(req, res, result);
         } catch (err) {
             ResponseHandler.invalidRequest(req,res , err.message);
