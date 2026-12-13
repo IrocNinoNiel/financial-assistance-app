@@ -74,7 +74,15 @@ export const getOneAnnouncementData = async ( id: string, prisma: PrismaClient )
     })
 }
 
-export const getAllAnnouncementData = async ( params: QueryParams, prisma: PrismaClient, userId: string ): Promise<AnnouncementDataMinimal[]> => {
+/**
+ * Lists announcements for the authenticated views.
+ *
+ * `studentCityMunIds` is set only for students: the municipalities derived server-side from the
+ * student's permanent and current address. When set, it replaces the client's `mine`/`cityMunId`
+ * filters, and the student sees untargeted announcements plus those targeting any of their
+ * municipalities.
+ */
+export const getAllAnnouncementData = async ( params: QueryParams, prisma: PrismaClient, userId: string, studentCityMunIds: number[] | null = null ): Promise<AnnouncementDataMinimal[]> => {
 
     let orderBy: any = {};
     let whereCondition: any = { record_status: RecordStatus.ACTIVE }
@@ -90,18 +98,26 @@ export const getAllAnnouncementData = async ( params: QueryParams, prisma: Prism
         ];
     }
 
-    if( params.mine ) {
-        whereCondition.created_by = uuidToBinary(userId)
-    }
+    if (studentCityMunIds !== null) {
+        const targetMatch: any[] = [{ locations: { none: {} } }];
+        if (studentCityMunIds.length > 0) {
+            targetMatch.push({ locations: { some: { citymun_id: { in: studentCityMunIds } } } });
+        }
+        whereCondition.AND = [{ OR: targetMatch }];
+    } else {
+        if( params.mine ) {
+            whereCondition.created_by = uuidToBinary(userId)
+        }
 
-    // Announcements with no target municipality are shown everywhere.
-    if( params.cityMunId && params.cityMunId !== null) {
-        whereCondition.AND = [{
-            OR: [
-                { locations: { some: { citymun_id: params.cityMunId } } },
-                { locations: { none: {} } }
-            ]
-        }];
+        // Announcements with no target municipality are shown everywhere.
+        if( params.cityMunId && params.cityMunId !== null) {
+            whereCondition.AND = [{
+                OR: [
+                    { locations: { some: { citymun_id: params.cityMunId } } },
+                    { locations: { none: {} } }
+                ]
+            }];
+        }
     }
 
     return await prisma.announcement.findMany({
@@ -116,6 +132,12 @@ export const getAllAnnouncementData = async ( params: QueryParams, prisma: Prism
             caption: true,
             sponsorship_id: true,
             created_at: true,
+            files: {
+                select: { id: true, file_name: true, path: true, mime_type: true }
+            },
+            sponsorship: {
+                select: { id: true, name: true, batch_number: true }
+            },
         }
     })
 }

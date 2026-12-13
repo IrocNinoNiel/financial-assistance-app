@@ -1,5 +1,6 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { ResponseHandler } from "../response";
+import { ERROR_MESSAGES } from "../utils/constant";
 import { getQueryParams, QueryParams } from "../utils";
 import {
     createResource,
@@ -8,6 +9,7 @@ import {
     downloadResource,
     getAllResources,
     getOneResource,
+    getResourceFile,
     updateResource,
     ResourcePayload,
     ResourceResponse
@@ -15,6 +17,17 @@ import {
 import { upload } from "../middleware/uploads";
 import { allowRoles } from "../middleware/authentication";
 import path from "path";
+
+const UPLOADS_ROOT = path.resolve("uploads");
+
+/**
+ * Resolves a stored file path and refuses anything outside the uploads folder, so a bad
+ * `file_path` value can never serve arbitrary files from the server.
+ */
+const resolveUploadPath = (storedPath: string): string | null => {
+    const resolved = path.resolve(storedPath);
+    return resolved.startsWith(UPLOADS_ROOT + path.sep) ? resolved : null;
+};
 
 // Middleware to check if resource exists
 const checkResourceExists = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -149,10 +162,34 @@ export default () => {
                 return;
             }
 
-            const filePath = path.resolve(resource.file_path);
+            const filePath = resolveUploadPath(resource.file_path);
+            if (!filePath) {
+                ResponseHandler.invalidRequest(req, res, ERROR_MESSAGES.RESOURCE_FILE_UNAVAILABLE);
+                return;
+            }
             res.download(filePath, resource.file_name, (err) => {
-                if (err) {
-                    ResponseHandler.invalidRequest(req, res, "Error downloading file");
+                if (err && !res.headersSent) {
+                    ResponseHandler.invalidRequest(req, res, ERROR_MESSAGES.RESOURCE_FILE_UNAVAILABLE);
+                }
+            });
+        } catch (err) {
+            ResponseHandler.invalidRequest(req, res, err.message);
+        }
+    });
+
+    // View resource file inline in the browser (e.g. a PDF form). Not counted as a download.
+    resourceAPI.get('/:resourceId/view', checkResourceExists, async (req: Request, res: Response): Promise<void> => {
+        try {
+            const resource = await getResourceFile(req.params.resourceId as string);
+            const filePath = resource ? resolveUploadPath(resource.file_path) : null;
+            if (!filePath) {
+                ResponseHandler.invalidRequest(req, res, ERROR_MESSAGES.RESOURCE_FILE_UNAVAILABLE);
+                return;
+            }
+            res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(resource.file_name)}"`);
+            res.sendFile(filePath, (err) => {
+                if (err && !res.headersSent) {
+                    ResponseHandler.invalidRequest(req, res, ERROR_MESSAGES.RESOURCE_FILE_UNAVAILABLE);
                 }
             });
         } catch (err) {

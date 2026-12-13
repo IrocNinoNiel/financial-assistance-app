@@ -47,7 +47,7 @@ export const extractUserFromToken = (authHeader: any): { email: string, userId: 
 };
 
 export const getQueryParams = (req: any): QueryParams => {
-  const { offset, limit, search, sort, mine, cityMunId, sponsorshipCriterionId, sponsorshipId, studentId, applicationStage, applicationStatus, status, academic_year_id, sponsor_id, duration_from, duration_to } = req.query;
+  const { offset, limit, search, sort, mine, cityMunId, sponsorshipCriterionId, sponsorshipId, studentId, applicationStage, applicationStatus, status, academic_year_id, sponsor_id, duration_from, duration_to, batch_number, openOnly } = req.query;
   return {
     offset: offset && !isNaN(Number(offset)) ? Number(offset) : 0,
     limit: limit && !isNaN(Number(limit)) ? Number(limit) : 50,
@@ -65,6 +65,8 @@ export const getQueryParams = (req: any): QueryParams => {
     sponsor_id: (sponsor_id && sponsor_id !== 'undefined' && sponsor_id !== 'null') ? String(sponsor_id) : null,
     duration_from: (duration_from && duration_from !== 'undefined' && duration_from !== 'null') ? String(duration_from) : null,
     duration_to: (duration_to && duration_to !== 'undefined' && duration_to !== 'null') ? String(duration_to) : null,
+    batch_number: batch_number && !isNaN(Number(batch_number)) ? Number(batch_number) : null,
+    openOnly: String(openOnly).toLowerCase() === 'true',
   };
 };
 // Calendar dates in this system are Philippine dates. These helpers keep the

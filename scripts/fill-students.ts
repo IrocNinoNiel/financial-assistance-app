@@ -150,7 +150,8 @@ async function main() {
       guardianMobileNumber: '09211234567',
       // Academic
       numberOfSiblings: 2,
-      gwa: 1.75,
+      shsGwa: 91.5,
+      collegeGwa: 1.75,
       // Siblings (populates the siblings table too)
       siblings: [
         { name: 'Pedro Dela Cruz', birthdate: '2008-01-10', age: 17, status: 'Single', livingWithParents: true, ownHouse: false },

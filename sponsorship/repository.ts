@@ -8,6 +8,7 @@ import {
   sponsorshipCriteriaPairwise,
   sponsorshipCriterion,
   sponsorshipSchool,
+  sponsorship_status,
 } from "@prisma/client";
 import { APPLICATION_STAGE, APPLICATION_STATUS, binaryToUuid, CriterionCategoryWithCriterion, GetAllApplicantsByStageResult, GetAllSponsorshipType, PairwiseMatrixEntry, QualifiedApplicants, QueryParams, RecordStatus, SponsorshipApplicantsWithDetails, SponsorshipCriteriaPairwise, SponsorshipCriterionModel, UpdateStudentStatus, UpdateStudentStatusRequest, uuidToBinary } from "../utils";
 
@@ -217,6 +218,10 @@ export const getAllSponsorshipRepo = async (
     whereCondition.status = params.status;
   }
 
+  if (params.batch_number) {
+    whereCondition.batch_number = params.batch_number;
+  }
+
   if (params.academic_year_id) {
     whereCondition.academic_year_id = uuidToBinary(params.academic_year_id);
   }
@@ -281,8 +286,10 @@ export const getAllPublicSponsorshipRepo = async (
   params: QueryParams
 ): Promise<{ data: any[]; total: number }> => {
 
+  // The public "Available Grants" page lists only sponsorships accepting applications.
   const whereCondition: any = {
     record_status: RecordStatus.ACTIVE,
+    id: { in: await findOpenSponsorshipIdsRepo(prisma) },
   };
 
   if (params.search && params.search !== "") {
@@ -1012,4 +1019,133 @@ export const getAllApplicantsByStageRepo = async (
     data,
     totalCount
   };
+};
+
+/**
+ * Ids of sponsorships currently accepting applications: status OPEN and application slots
+ * remaining. "Slots" uses the same rule as the apply endpoint's checkRemainingSlot (applicants
+ * at the APPLICATION_LIST stage, capped by `slot`), so a sponsorship listed as open is one a
+ * student can actually apply to. `where` narrows the candidates (e.g. by coordinator or id).
+ */
+export const findOpenSponsorshipIdsRepo = async (
+  prisma: any,
+  where: any = {}
+): Promise<Uint8Array[]> => {
+  const candidates: { id: Uint8Array; slot: number }[] = await prisma.sponsorship.findMany({
+    where: { ...where, status: sponsorship_status.OPEN, record_status: RecordStatus.ACTIVE },
+    select: { id: true, slot: true },
+  });
+  if (candidates.length === 0) return [];
+
+  const counts: { sponsorship_id: Uint8Array; _count: { _all: number } }[] =
+    await prisma.sponsorshipApplication.groupBy({
+      by: ["sponsorship_id"],
+      where: {
+        sponsorship_id: { in: candidates.map((c) => c.id) },
+        application_stage: APPLICATION_STAGE.APPLICATION_LIST,
+      },
+      _count: { _all: true },
+    });
+  const usedById = new Map(counts.map((c) => [binaryToUuid(c.sponsorship_id), c._count._all]));
+
+  return candidates
+    .filter((c) => (usedById.get(binaryToUuid(c.id)) ?? 0) < c.slot)
+    .map((c) => c.id);
+};
+
+export const updateSponsorshipStatusRepo = async (
+  sponsorshipId: string,
+  status: sponsorship_status,
+  userId: string,
+  prisma: any
+) => {
+  return await prisma.sponsorship.update({
+    where: { id: uuidToBinary(sponsorshipId) },
+    data: { status, updated_by: uuidToBinary(userId) },
+    select: { id: true, status: true },
+  });
+};
+
+/** What the eligibility check needs to know about a student: school, declaration, applications. */
+export const getEligibilityStudentRepo = async (studentId: string, prisma: any) => {
+  const [student, applications] = await Promise.all([
+    prisma.student.findFirst({
+      where: { id: uuidToBinary(studentId), record_status: RecordStatus.ACTIVE },
+      select: { college_school_id: true, has_external_scholarship: true },
+    }),
+    prisma.sponsorshipApplication.findMany({
+      where: { student_id: uuidToBinary(studentId), record_status: RecordStatus.ACTIVE },
+      select: { sponsorship_id: true, application_status: true },
+    }),
+  ]);
+  return { student, applications };
+};
+
+export const getEligibilitySponsorshipRepo = async (sponsorshipId: string, prisma: any) => {
+  return await prisma.sponsorship.findFirst({
+    where: { id: uuidToBinary(sponsorshipId), record_status: RecordStatus.ACTIVE },
+    select: { id: true, allow_existing_scholarship: true, schools: { select: { school_id: true } } },
+  });
+};
+
+/** Saves a ranking snapshot and makes it the sponsorship's only active one. Run inside a transaction. */
+export const createRankingResultRepo = async (
+  prisma: any,
+  data: {
+    sponsorshipId: string;
+    criteria: unknown;
+    consistencyRatio: number;
+    lambdaMax: number;
+    finalizedBy: string;
+    entries: {
+      studentId: string; appId: string | null; studentName: string; rank: number;
+      score: number; sPlus: number; sMinus: number; breakdown: unknown;
+    }[];
+  }
+) => {
+  await prisma.rankingResult.updateMany({
+    where: { sponsorship_id: uuidToBinary(data.sponsorshipId), is_active: true },
+    data: { is_active: false },
+  });
+  return await prisma.rankingResult.create({
+    data: {
+      sponsorship_id: uuidToBinary(data.sponsorshipId),
+      criteria: data.criteria,
+      consistency_ratio: data.consistencyRatio,
+      lambda_max: data.lambdaMax,
+      finalized_by: uuidToBinary(data.finalizedBy),
+      entries: {
+        create: data.entries.map((e) => ({
+          student_id: uuidToBinary(e.studentId),
+          app_id: e.appId,
+          student_name: e.studentName,
+          rank: e.rank,
+          score: e.score,
+          s_plus: e.sPlus,
+          s_minus: e.sMinus,
+          breakdown: e.breakdown,
+        })),
+      },
+    },
+    include: { entries: { orderBy: { rank: "asc" } } },
+  });
+};
+
+export const getActiveRankingResultRepo = async (sponsorshipId: string, prisma: any) => {
+  return await prisma.rankingResult.findFirst({
+    where: { sponsorship_id: uuidToBinary(sponsorshipId), is_active: true },
+    include: { entries: { orderBy: { rank: "asc" } } },
+  });
+};
+
+/** True when the sponsorship's active ranking includes this student. */
+export const isStudentInActiveRankingRepo = async (sponsorshipId: string, studentId: string, prisma: any) => {
+  const entry = await prisma.rankingResultEntry.findFirst({
+    where: {
+      student_id: uuidToBinary(studentId),
+      rankingResult: { sponsorship_id: uuidToBinary(sponsorshipId), is_active: true },
+    },
+    select: { id: true },
+  });
+  return entry !== null;
 };

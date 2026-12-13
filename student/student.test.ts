@@ -222,3 +222,64 @@ describe('award/honor validation on student create', () => {
     expect(res.text).not.toContain(AWARD_ERROR);
   });
 });
+
+describe('sibling validation on student create and profile update', () => {
+  const { __mockPrisma } = require('@prisma/client');
+  const STUDENT_ID = '11111111-2222-3333-4444-555555555555';
+  const validSibling = {
+    name: 'Maria Dela Cruz',
+    birthdate: '2010-05-14',
+    status: 'Single',
+    livingWithParents: true,
+    ownHouse: false,
+  };
+  const base = { email: 'newstudent@example.com', firstName: 'Juan', lastName: 'Dela Cruz', mobileNumber: '09171234567' };
+  const create = (siblings: unknown) => auth(request(app).post('/api/v1/students')).send({ ...base, siblings });
+  const update = (siblings: unknown) => auth(request(app).put(`/api/v1/students/${STUDENT_ID}`)).send({ ...base, siblings });
+
+  beforeEach(() => {
+    __mockPrisma.student.findUnique.mockResolvedValue({ id: Buffer.alloc(16, 1) });
+  });
+
+  it.each([
+    ['blank name', { name: '  ' }, 'Sibling name is required'],
+    ['missing birthdate', { birthdate: undefined }, 'Sibling birthdate must be a valid date'],
+    ['future birthdate', { birthdate: '2999-01-01' }, 'Sibling birthdate must be a valid date'],
+    ['unknown status', { status: 'Studying' }, 'Sibling status must be one of'],
+    ['missing livingWithParents', { livingWithParents: undefined }, 'lives with your parents'],
+    ['missing ownHouse', { ownHouse: undefined }, 'owns a house'],
+  ])('rejects a sibling with %s on profile update', async (_label, override, message) => {
+    const res = await update([{ ...validSibling, ...override }]);
+
+    expect(res.status).toBe(400);
+    expect(res.text).toContain(message);
+  });
+
+  it('rejects an incomplete sibling on student create too', async () => {
+    const res = await create([{ ...validSibling, status: '' }]);
+
+    expect(res.text).toContain('Sibling status must be one of');
+  });
+
+  it('accepts false for the yes/no answers (false is an answer, not a missing value)', async () => {
+    const res = await update([{ ...validSibling, livingWithParents: false, ownHouse: false }]);
+
+    expect(res.text).not.toContain('lives with your parents');
+    expect(res.text).not.toContain('owns a house');
+  });
+
+  it('does not require any siblings', async () => {
+    const res = await update([]);
+
+    expect(res.text).not.toContain('Sibling');
+  });
+});
+
+describe('ageOn', () => {
+  const { ageOn } = require('../utils/converter');
+
+  it('counts whole years and waits for the birthday', () => {
+    expect(ageOn(new Date('2010-05-14'), new Date('2026-05-13'))).toBe(15);
+    expect(ageOn(new Date('2010-05-14'), new Date('2026-05-14'))).toBe(16);
+  });
+});

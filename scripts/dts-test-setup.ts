@@ -75,7 +75,7 @@ async function main() {
         sponsor_id: admin.id, coordinator_id: admin.id, academic_year_id: academicYear.id,
         duration_from: now, duration_to: new Date(now.getTime() + 365 * 86400000),
         batch_number: 1, limit: 10, slot: 10, fund_allocation: 100000,
-        status: "active", created_by: admin.id, updated_by: admin.id,
+        status: "OPEN", created_by: admin.id, updated_by: admin.id,
       },
     });
   }

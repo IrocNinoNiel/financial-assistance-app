@@ -67,6 +67,8 @@ export interface SponsorshipRequest {
   allowancePerStudent: number,
   sponsorshipSchool: string[],
   sponsorshipRequirements: string[],
+  /** Optional on input; defaults to true (students with a scholarship may apply). */
+  allowExistingScholarship?: boolean,
 }
 export interface ApplySponsorshipRequest {
   sponsorshipId: string,
@@ -85,6 +87,7 @@ export interface FileTypeResponse {
 export interface SponsorshipResponse {
   id: string,
   name: string,
+  displayName: string;
   sponsorId: string,
   sponsorName: string,
   coordinatorId: string,
@@ -100,6 +103,15 @@ export interface SponsorshipResponse {
   fundAllocation: number,
   allowancePerStudent: number | null,
   status: string,
+  allowExistingScholarship: boolean;
+  /** AHP consistency of the saved pairwise comparisons (detail view only). */
+  consistency?: {
+    complete: boolean;
+    cr: number;
+    isConsistent: boolean;
+    worstPair: { criterionA: string; criterionB: string; given: number; implied: number } | null;
+    weights: Record<string, number>;
+  } | null;
   studentCount: number,
   sponsorshipSchool: any[],
   sponsorshipRequirements: any[],
@@ -111,6 +123,8 @@ export interface SponsorshipResponse {
 export interface PublicSponsorshipResponse {
   id: string,
   name: string,
+  displayName: string;
+  batchNumber: number;
   sponsorName: string,
   academicYearStart: number,
   academicYearEnd: number,
@@ -218,11 +232,6 @@ export const RecordStatus = {
     ACTIVE: true
 }
 
-export const SponsorshipStatus = {
-  ACTIVE: "active",
-  FULL: "full",
-  DELETED: "deleted"
-}
 
 export interface UserResponse {
     userId?: string,
@@ -281,6 +290,8 @@ export interface StudentRequest {
   indigenousGroup?: string;
   isSped?: boolean;
   isPwd?: boolean;
+  hasExternalScholarship?: boolean | null;
+  externalScholarshipName?: string | null;
   emergencyContactName?: string;
   emergencyContactNumber?: string;
   emergencyContactRelationship?: string;
@@ -317,7 +328,12 @@ export interface StudentRequest {
   guardianMobileNumber?: string;
   numberOfSiblings?: number;
   siblings?: SiblingRequest[];
-  gwa?: number;
+  /** Senior High GWA, 75-100. */
+  shsGwa?: number | null;
+  /** College GWA, 1.0-5.0. */
+  collegeGwa?: number | null;
+  /** @deprecated legacy name of collegeGwa, used when collegeGwa is absent. */
+  gwa?: number | null;
 }
 
 
@@ -401,6 +417,8 @@ export interface StudentListResponse {
   indigenousGroup?: string;
   isSped: boolean;
   isPwd: boolean;
+  hasExternalScholarship: boolean | null;
+  externalScholarshipName: string | null;
   emergencyContactName: string;
   emergencyContactNumber: string;
   emergencyContactRelationship?: string;
@@ -437,7 +455,10 @@ export interface StudentListResponse {
   guardianIncome?: number;
   guardianMobileNumber: string;
   numberOfSiblings: number;
-  gwa?: number;
+  shsGwa: number | null;
+  collegeGwa: number | null;
+  /** @deprecated same as collegeGwa */
+  gwa: number | null;
   siblings: SiblingResponse[];
 }
 
@@ -542,6 +563,9 @@ export type  QueryParams = {
   sponsor_id?: string;
   duration_from?: string;
   duration_to?: string;
+  batch_number?: number | null;
+  /** Only sponsorships accepting applications (status OPEN with slots left). */
+  openOnly?: boolean;
 }
 
 
@@ -594,8 +618,10 @@ export type AnnouncementDataMinimal = {
   title: string;
   content: string;
   caption: string;
-  sponsorship_id: Uint8Array;
+  sponsorship_id: Uint8Array | null;
   created_at: Date | null;
+  files: { id: Uint8Array; file_name: string; path: string; mime_type: string }[];
+  sponsorship: { id: Uint8Array; name: string; batch_number: number } | null;
 };
 
 export type FlattenedAnnouncementData = {
@@ -613,8 +639,10 @@ export type FlattenedAnnouncementDataMinimal = {
   title: string;
   content: string;
   caption: string;
-  sponsorshipId: string;
+  sponsorshipId: string | null;
   date_posted: Date | null;
+  files: { id: string; fileName: string; path: string; mimeType: string }[];
+  sponsorship: { id: string; name: string; batchNumber: number; displayName: string } | null;
 };
 
 
@@ -629,8 +657,17 @@ export type Applicants = {
 export type SawScoreType = {
   id: string;
   name: string;
+  /** TOPSIS closeness coefficient C_i (0-1, higher is better). */
   score: number;
   evaluation: any;
+  /** 1-based; applicants with equal scores share a rank. */
+  rank?: number;
+  /** Distance to the ideal solution. */
+  sPlus?: number;
+  /** Distance to the anti-ideal solution. */
+  sMinus?: number;
+  /** Per criterion: raw value, vector-normalized value, and weighted normalized value. */
+  breakdown?: Record<string, { raw: number; normalized: number; weighted: number }>;
 }
 
 export type ScheduleRequest = {
@@ -805,6 +842,8 @@ export type ToSponsorshipCriteriResponse = {
 
 type DataSourceColumn = {
   name: string;
+  /** Set for columns whose ranking direction is fixed by their scale (e.g. GWA). */
+  fixedPreference?: 'MIN' | 'MAX';
 };
 
 export type DataSourceTable = {

@@ -18,13 +18,14 @@ describe('GET /api/v1/public/sponsorships', () => {
     const res = await request(app).get('/api/v1/public/sponsorships');
 
     expect(res.status).toBe(200);
-    expect(__mockPrisma.sponsorship.findMany).toHaveBeenCalledTimes(1);
+    // One query for the open-sponsorship rule, one for the page itself.
+    expect(__mockPrisma.sponsorship.findMany).toHaveBeenCalledTimes(2);
   });
 
   it('only ever queries ACTIVE sponsorships (no soft-deleted records leak publicly)', async () => {
     await request(app).get('/api/v1/public/sponsorships');
 
-    const findArgs = __mockPrisma.sponsorship.findMany.mock.calls[0][0];
+    const findArgs = __mockPrisma.sponsorship.findMany.mock.calls.at(-1)[0];
     const countArgs = __mockPrisma.sponsorship.count.mock.calls[0][0];
     // RecordStatus.ACTIVE === true
     expect(findArgs.where.record_status).toBe(true);
@@ -65,7 +66,7 @@ describe('public listing filters', () => {
   it('filters sponsorships by name when search is provided', async () => {
     await request(app).get('/api/v1/public/sponsorships').query({ search: 'scholarship' });
 
-    const where = __mockPrisma.sponsorship.findMany.mock.calls[0][0].where;
+    const where = __mockPrisma.sponsorship.findMany.mock.calls.at(-1)[0].where;
     expect(where.name).toEqual({ contains: 'scholarship' });
   });
 

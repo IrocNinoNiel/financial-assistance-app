@@ -1,7 +1,7 @@
 
-import { Prisma, student, user, academicYear, sponsorship, EvaluationStatus, announcement, schedule_type, examination_type, criterionCategory, DataSource, FormulaType, Preference, customInputCriterion, sponsorshipCriteriaPairwise } from '@prisma/client';
+import { Prisma, student, user, academicYear, sponsorship, EvaluationStatus, announcement, schedule_type, examination_type, criterionCategory, DataSource, FormulaType, Preference, customInputCriterion, sponsorshipCriteriaPairwise, sponsorship_status } from '@prisma/client';
 import { User } from "../authentication/model";
-import { AcademicYearRequest, AcademicYearResponse, AddressResponse, AnnouncementData, AnnouncementDataMinimal, AnnouncementPayloadString, applicants, ApplySponsorshipRequest, ApplySponsorshipResponse, Criteria, CriteriaPairwiseConverted, criterionCategoryResponse, CriterionCategoryWithCriterion, CustomInput, CustomInputResponse, DashboardStats, FileTypeResponse, FlattenedAnnouncementData, FlattenedAnnouncementDataMinimal, GetStudentFile, Pairwise, PairwiseMatrixEntry, PartialStudentUser, PublicSponsorshipResponse, QualifiedApplicants, QualifiedApplicantsConverted, RecordStatus, RegisterRequest, RequiredColumns, RoleResponse, ScheduleModified, ScheduleRequest, ScheduleResponse, SchoolPayload, SiblingRequest, SponsorshipApplicantsWithDetails, SponsorshipCriteriaPairwise, SponsorshipCriterionModel, SponsorshipRequest, SponsorshipResponse, SponsorshipStatus, StudentListResponse, StudentRequest, ToSponsorshipCriteriResponse, UpdateStudentStatus, UploadedAnnouncementFile, UserDetailsResponse, UserListResponse, UserResponse } from './types';
+import { AcademicYearRequest, AcademicYearResponse, AddressResponse, AnnouncementData, AnnouncementDataMinimal, AnnouncementPayloadString, applicants, ApplySponsorshipRequest, ApplySponsorshipResponse, Criteria, CriteriaPairwiseConverted, criterionCategoryResponse, CriterionCategoryWithCriterion, CustomInput, CustomInputResponse, DashboardStats, FileTypeResponse, FlattenedAnnouncementData, FlattenedAnnouncementDataMinimal, GetStudentFile, Pairwise, PairwiseMatrixEntry, PartialStudentUser, PublicSponsorshipResponse, QualifiedApplicants, QualifiedApplicantsConverted, RecordStatus, RegisterRequest, RequiredColumns, RoleResponse, ScheduleModified, ScheduleRequest, ScheduleResponse, SchoolPayload, SiblingRequest, SponsorshipApplicantsWithDetails, SponsorshipCriteriaPairwise, SponsorshipCriterionModel, SponsorshipRequest, SponsorshipResponse, StudentListResponse, StudentRequest, ToSponsorshipCriteriResponse, UpdateStudentStatus, UploadedAnnouncementFile, UserDetailsResponse, UserListResponse, UserResponse } from './types';
 import { binaryToUuid, uuidToBinary } from "./utils";
 import { APPLICATION_STAGE, APPLICATION_STATUS } from './constant';
 
@@ -76,6 +76,12 @@ export function convertStudentResponseToStudent(response: StudentRequest, userId
     indigenous_group: response.indigenousGroup,
     is_sped: response.isSped,
     is_pwd: response.isPwd,
+    has_external_scholarship: response.hasExternalScholarship,
+    // A name only makes sense alongside a "yes"; clear it on "no".
+    external_scholarship_name:
+      response.hasExternalScholarship === undefined ? undefined
+      : response.hasExternalScholarship ? response.externalScholarshipName?.trim() || null
+      : null,
     emergency_contact_name: response.emergencyContactName,
     emergency_contact_number: response.emergencyContactNumber,
     emergency_contact_relationship: response.emergencyContactRelationship,
@@ -100,7 +106,11 @@ export function convertStudentResponseToStudent(response: StudentRequest, userId
     guardian_income: toFloatOrNull(response.guardianIncome),
     guardian_mobile_number: response.guardianMobileNumber,
     number_of_siblings: toIntOrNull(response.numberOfSiblings),
-    gwa: toFloatOrNull(response.gwa),
+    shs_gwa: response.shsGwa === undefined ? undefined : toFloatOrNull(response.shsGwa),
+    // `gwa` is the legacy name of the college field.
+    college_gwa: response.collegeGwa !== undefined ? toFloatOrNull(response.collegeGwa)
+      : response.gwa !== undefined ? toFloatOrNull(response.gwa)
+      : undefined, // not sent: leave the stored value alone
     created_by: uuidToBinary(userId),
     updated_by: uuidToBinary(userId),
     updated_at: new Date(),
@@ -120,6 +130,16 @@ export function convertToStudentUser(response: any): PartialStudentUser {
 
 
 
+/** Whole years between `birthdate` and `today`. */
+export function ageOn(birthdate: Date, today: Date): number {
+  let age = today.getFullYear() - birthdate.getFullYear();
+  const hadBirthday =
+    today.getMonth() > birthdate.getMonth() ||
+    (today.getMonth() === birthdate.getMonth() && today.getDate() >= birthdate.getDate());
+  if (!hadBirthday) age -= 1;
+  return Math.max(age, 0);
+}
+
 export function convertToSiblingData(
   studentId: string, 
   siblingRequests?: SiblingRequest[]
@@ -132,8 +152,9 @@ export function convertToSiblingData(
   return siblingRequests.map(sibling => ({
     student_id: uuidToBinary(studentId),
     sibling_name: sibling.name,
-    sibling_bdate: sibling.birthdate ? new Date(sibling.birthdate) : null, // Ensure valid date
-    sibling_age: sibling.age,
+    sibling_bdate: new Date(sibling.birthdate),
+    // Derived from the birthdate rather than trusted from the client, so it can't drift.
+    sibling_age: ageOn(new Date(sibling.birthdate), new Date()),
     living_with_parents: sibling.livingWithParents,
     sibling_status: sibling.status as "Single" | "Married" | "Divorced" | "Widowed",
     own_house: sibling.ownHouse,
@@ -222,6 +243,8 @@ export function toStudentResponse(item: any ): StudentListResponse {
     indigenousGroup: item.indigenous_group || undefined,
     isSped: item.is_sped,
     isPwd: item.is_pwd,
+    hasExternalScholarship: item.has_external_scholarship ?? null,
+    externalScholarshipName: item.external_scholarship_name ?? null,
     emergencyContactName: item.emergency_contact_name,
     emergencyContactNumber: item.emergency_contact_number,
     emergencyContactRelationship: item.emergency_contact_relationship,
@@ -258,7 +281,10 @@ export function toStudentResponse(item: any ): StudentListResponse {
     guardianIncome: item.guardian_income || undefined,
     guardianMobileNumber: item.guardian_mobile_number,
     numberOfSiblings: item.number_of_siblings,
-    gwa: item.gwa,
+    shsGwa: item.shs_gwa ?? null,
+    collegeGwa: item.college_gwa ?? null,
+    /** @deprecated use collegeGwa */
+    gwa: item.college_gwa ?? null,
     siblings: item.siblings?.map((sibling: any) => ({
       studentId: binaryToUuid(sibling.student_id),
       siblingName: sibling.sibling_name,
@@ -378,7 +404,8 @@ export function toSponsorshipModel( payload: SponsorshipRequest, userId:string):
     slot: payload.slot,
     fund_allocation: payload.fundAllocation,
     allowance_per_student: payload.allowancePerStudent,
-    status: SponsorshipStatus.ACTIVE,
+    status: sponsorship_status.OPEN,
+    allow_existing_scholarship: payload.allowExistingScholarship ?? true,
     updated_at:  new Date,
     created_by: uuidToBinary(userId),
     updated_by: uuidToBinary(userId),
@@ -460,10 +487,15 @@ export function toFileTypeResponse( payload: any):FileTypeResponse {
   }
 }
 
+/** How a sponsorship is shown to people: "<name> — Batch <n>". Each sponsorship row is one batch. */
+export const sponsorshipDisplayName = (name: string, batchNumber: number | null | undefined): string =>
+  batchNumber ? `${name} — Batch ${batchNumber}` : name;
+
 export function toSponsorshipResponse( payload: any, pairwise: any[] = [] ): SponsorshipResponse {
   return {
     id: binaryToUuid(payload.id),
     name: payload.name,
+    displayName: sponsorshipDisplayName(payload.name, payload.batch_number),
     sponsorId: binaryToUuid(payload.sponsor_id),
     sponsorName: payload.sponsor?.first_name + " " + payload.sponsor?.last_name,
     coordinatorId: binaryToUuid(payload.coordinator_id),
@@ -479,6 +511,7 @@ export function toSponsorshipResponse( payload: any, pairwise: any[] = [] ): Spo
     fundAllocation: payload.fund_allocation,
     allowancePerStudent: payload.allowance_per_student ?? null,
     status: payload.status,
+    allowExistingScholarship: payload.allow_existing_scholarship ?? true,
     studentCount: payload._count?.sponsorshipApplication ?? 0,
     sponsorshipSchool: (payload.schools ?? []).map(item => ({
       schoolId: binaryToUuid(item.school_id),
@@ -524,6 +557,8 @@ export function toPublicSponsorshipResponse( payload: any ): PublicSponsorshipRe
   return {
     id: binaryToUuid(payload.id),
     name: payload.name,
+    displayName: sponsorshipDisplayName(payload.name, payload.batch_number),
+    batchNumber: payload.batch_number,
     sponsorName: payload.sponsor?.first_name + " " + payload.sponsor?.last_name,
     academicYearStart: payload.academicYear?.academic_year_start,
     academicYearEnd: payload.academicYear?.academic_year_end,
@@ -638,8 +673,22 @@ export const toAnnouncementMinimalResponse = ( data: AnnouncementDataMinimal ): 
     title: data.title,
     content: data.content,
     caption: data.caption,
-    sponsorshipId: binaryToUuid(data.sponsorship_id),
-    date_posted: data.created_at
+    sponsorshipId: data.sponsorship_id ? binaryToUuid(data.sponsorship_id) : null,
+    date_posted: data.created_at,
+    files: (data.files ?? []).map(file => ({
+      id: binaryToUuid(file.id),
+      fileName: file.file_name,
+      path: file.path,
+      mimeType: file.mime_type,
+    })),
+    sponsorship: data.sponsorship
+      ? {
+          id: binaryToUuid(data.sponsorship.id),
+          name: data.sponsorship.name,
+          batchNumber: data.sponsorship.batch_number,
+          displayName: sponsorshipDisplayName(data.sponsorship.name, data.sponsorship.batch_number),
+        }
+      : null,
   };
 }
 

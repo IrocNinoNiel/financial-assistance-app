@@ -182,8 +182,15 @@ model student {
   guardian_income        Float?  @db.Float
   guardian_mobile_number String? @db.VarChar(15)
 
+  // Declared scholarship from outside FINAS. NULL = not answered yet (required before applying).
+  has_external_scholarship  Boolean?
+  external_scholarship_name String?  @db.VarChar(255)
+
   number_of_siblings Int?
-  gwa                Float?      @db.Float
+  // Senior High GWA, 75-100 (higher is better).
+  shs_gwa            Float?      @db.Float
+  // College GWA, 1.0-5.0 (lower is better). Formerly `gwa`.
+  college_gwa        Float?      @db.Float
   created_at         DateTime? @default(now()) @db.Timestamp(0)
   updated_at         DateTime? @default(now()) @db.Timestamp(0)
   created_by         Bytes?    @db.Binary(16)
@@ -379,7 +386,11 @@ model sponsorship {
   // Nullable so the additive migration does not require a default/backfill on existing rows;
   // required at the API layer for new sponsorships. Legacy rows read back null.
   allowance_per_student Decimal?
-  status           String
+  // OPEN = accepting applications (while slots remain), CLOSED, COMPLETED. Set by the coordinator.
+  status           sponsorship_status @default(OPEN)
+  // When false, students who already hold a scholarship (AWARDED in another FINAS
+  // sponsorship, or a declared outside scholarship) cannot apply. Set by the coordinator.
+  allow_existing_scholarship Boolean @default(true)
   record_status    Boolean  @default(true)
   created_at       DateTime @default(now())
   updated_at       DateTime @updatedAt
@@ -397,6 +408,7 @@ model sponsorship {
   criterion              sponsorshipCriterion[]
   pairwise               sponsorshipCriteriaPairwise[]
   dtsTracks              dtsTrack[]
+  rankingResults         rankingResult[]
 
   @@map("sponsorships")
 }
@@ -599,6 +611,12 @@ enum schedule_type {
 enum examination_type {
   ONSITE
   ONLINE
+}
+
+enum sponsorship_status {
+  OPEN
+  CLOSED
+  COMPLETED
 }
 
 enum siblings_sibling_status {
@@ -918,4 +936,44 @@ enum dts_history_action {
   FORWARDED
   RETURNED
   DONE
+}
+
+// Frozen ranking ("Finalize ranking"): the AHP weights, consistency and every applicant's TOPSIS
+// breakdown at the time of finalizing. Re-finalizing keeps history; one is active per sponsorship.
+model rankingResult {
+  id                Bytes    @id @default(dbgenerated("(UUID_TO_BIN(UUID()))")) @db.Binary(16)
+  sponsorship_id    Bytes    @db.Binary(16)
+  // [{ id, name, label, preference, weight }]
+  criteria          Json
+  consistency_ratio Float
+  lambda_max        Float
+  is_active         Boolean  @default(true)
+  finalized_at      DateTime @default(now())
+  finalized_by      Bytes    @db.Binary(16)
+
+  sponsorship sponsorship          @relation(fields: [sponsorship_id], references: [id])
+  entries     rankingResultEntry[]
+
+  @@index([sponsorship_id, is_active])
+  @@map("ranking_results")
+}
+
+model rankingResultEntry {
+  id                Bytes   @id @default(dbgenerated("(UUID_TO_BIN(UUID()))")) @db.Binary(16)
+  ranking_result_id Bytes   @db.Binary(16)
+  student_id        Bytes   @db.Binary(16)
+  app_id            String? @db.VarChar(255)
+  student_name      String  @db.VarChar(255)
+  rank              Int
+  score             Float
+  s_plus            Float
+  s_minus           Float
+  // { [criterionName]: { raw, normalized, weighted } }
+  breakdown         Json
+
+  rankingResult rankingResult @relation(fields: [ranking_result_id], references: [id], onDelete: Cascade)
+
+  @@index([ranking_result_id])
+  @@index([student_id])
+  @@map("ranking_result_entries")
 }

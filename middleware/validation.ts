@@ -1,7 +1,9 @@
-import { ACADEMIC_STRANDS, APPLICATION_STAGE, APPLICATION_STATUS, AuthPayload, AWARD_HONORS, ColumnEnum, error, EvaluationStatus, extractUserFromToken, LoginRequest, RegisterRequest, STATUSES_REQUIRING_REMARKS, TableColumnMap, TableEnum, VALIDATION_MESSAGES } from "../utils";
+import { ACADEMIC_STRANDS, APPLICATION_STAGE, FIXED_PREFERENCE_COLUMNS, formatMessage, APPLICATION_STATUS, AuthPayload, AWARD_HONORS, ColumnEnum, error, EvaluationStatus, extractUserFromToken, LoginRequest, RegisterRequest, STATUSES_REQUIRING_REMARKS, TableColumnMap, TableEnum, VALIDATION_MESSAGES } from "../utils";
 import { NextFunction, Request, RequestHandler, Response } from "express";
 import ResponseHandler from "../response/response";
 import { validationResult, body, param } from "express-validator";
+import { siblings_sibling_status, sponsorship_status } from "@prisma/client";
+import { buildPairwiseMatrix, calculateConsistency, missingPairs } from "../utils/ranking";
 import { checkEmailExists, checkRole, checkUsernameExists, getUserRole } from "../authentication/service";
 import { doesStudentExist, getOneStudent, getOneStudentUsingUserId, isEmailTakenByAnotherStudent } from "../student/service";
 import { query } from "express-validator";
@@ -9,9 +11,9 @@ import { checkBarangayExist, checkCityMunExist, checkProvinceExist, checkRegionE
 import { checkIfNotSponsor, doesUserExist } from "../user/service";
 import { checkIfInvalidSchoolId, checkSchoolExist, checkSchoolNameExist } from "../school/service";
 import { checkAcademicYearId, checkExistingAcademicYear } from "../academicYear/service";
-import { checkBatch, checkCriterionCategoryId, checkIfSponsorshipExist, checkSponsorshipCriterionCategoryId, checkSponsorshipId, doesStudentAlreadyApplied } from "../sponsorship/service";
+import { checkBatch, checkCriterionCategoryId, checkIfSponsorshipExist, checkSponsorshipCriterionCategoryId, checkSponsorshipId, doesStudentAlreadyApplied, isSponsorshipOpen, checkEligibility } from "../sponsorship/service";
 import { checkIfInvalidFileTypeId, doesFileExist } from "../file/service";
-import { doesAnnExist, doesAnnExistGet } from "../announcement/service";
+import { doesAnnExist, doesAnnExistGet, getAnnouncementSponsorshipId } from "../announcement/service";
 import { findIfExists } from "../schedule/service";
 import { checkCriterionCategoryIdRepo } from "../sponsorship/repository";
 
@@ -164,6 +166,45 @@ export const validateUpdateUserInput = [
     validateErrors
 ];
 
+/**
+ * Sibling rows: the list is optional, but every field of a row that is sent is required, because
+ * the `siblings` columns are NOT NULL. Age is not validated; it is derived from the birthdate.
+ * Shared by student registration and profile update, so both reject bad rows with a readable
+ * message instead of a database error.
+ */
+const siblingValidation = [
+  body('siblings').optional({ nullable: true }).isArray().withMessage(VALIDATION_MESSAGES.SIBLINGS_REQUIRED),
+  body('siblings.*.name').trim().notEmpty().withMessage(VALIDATION_MESSAGES.SIBLING_NAME_REQUIRED),
+  body('siblings.*.birthdate')
+    .isISO8601({ strict: true }).withMessage(VALIDATION_MESSAGES.SIBLING_BIRTHDATE_INVALID)
+    .custom((value) => new Date(value) <= new Date()).withMessage(VALIDATION_MESSAGES.SIBLING_BIRTHDATE_INVALID),
+  body('siblings.*.status').isIn(Object.values(siblings_sibling_status)).withMessage(VALIDATION_MESSAGES.SIBLING_STATUS_REQUIRED),
+  body('siblings.*.livingWithParents').isBoolean().withMessage(VALIDATION_MESSAGES.SIBLING_LIVING_WITH_PARENTS_INVALID).toBoolean(),
+  body('siblings.*.ownHouse').isBoolean().withMessage(VALIDATION_MESSAGES.SIBLING_OWN_HOUSE_INVALID).toBoolean(),
+];
+
+/**
+ * GWA comes in two scales that point in opposite directions, so they are separate fields.
+ * `gwa` is the old name of the college field and is still accepted when collegeGwa is absent.
+ */
+const gwaValidation = [
+  body('shsGwa').optional({ values: 'null' })
+    .isFloat({ min: 75, max: 100 }).withMessage(VALIDATION_MESSAGES.SHS_GWA_INVALID).toFloat(),
+  body('collegeGwa').optional({ values: 'null' })
+    .isFloat({ min: 1, max: 5 }).withMessage(VALIDATION_MESSAGES.COLLEGE_GWA_INVALID).toFloat(),
+  body('gwa').optional({ values: 'null' })
+    .isFloat({ min: 1, max: 5 }).withMessage(VALIDATION_MESSAGES.COLLEGE_GWA_INVALID).toFloat(),
+];
+
+/** "Do you have a scholarship from outside FINAS?" — optional on save, a name is required with "yes". */
+const externalScholarshipValidation = [
+  body('hasExternalScholarship').optional({ nullable: true }).isBoolean().withMessage(VALIDATION_MESSAGES.EXTERNAL_SCHOLARSHIP_INVALID).toBoolean(),
+  body('externalScholarshipName')
+    .if(body('hasExternalScholarship').custom((v) => v === true || v === 'true'))
+    .trim().notEmpty().withMessage(VALIDATION_MESSAGES.EXTERNAL_SCHOLARSHIP_NAME_REQUIRED)
+    .isLength({ max: 255 }).withMessage(VALIDATION_MESSAGES.EXTERNAL_SCHOLARSHIP_NAME_REQUIRED),
+];
+
 export const validateStudentRegisterInput = [
   ...registerUserCommonValidation,
     validateErrors
@@ -242,13 +283,8 @@ const commonValidationMiddleware = [
   body('guardianMobileNumber').optional({ nullable: true, checkFalsy: true }).isString().withMessage(VALIDATION_MESSAGES.GUARDIAN_MOBILE_NUMBER_INVALID),
 
   // Siblings
-  body('siblings').isArray().optional({ nullable: true, checkFalsy: true }).withMessage(VALIDATION_MESSAGES.SIBLINGS_REQUIRED),
-  body('siblings.*.name').optional({ nullable: true, checkFalsy: true }).isString().withMessage(VALIDATION_MESSAGES.SIBLING_NAME_REQUIRED),
-  body('siblings.*.birthdate').optional({ nullable: true, checkFalsy: true }).isDate().withMessage(VALIDATION_MESSAGES.SIBLING_BIRTHDATE_INVALID),
-  body('siblings.*.age').optional({ nullable: true, checkFalsy: true }).isInt({ min: 0 }).withMessage(VALIDATION_MESSAGES.SIBLING_AGE_INVALID),
-  body('siblings.*.status').optional({ nullable: true, checkFalsy: true }).isString().withMessage(VALIDATION_MESSAGES.SIBLING_STATUS_REQUIRED),
-  body('siblings.*.livingWithParents').optional({ nullable: true, checkFalsy: true }).isBoolean().withMessage(VALIDATION_MESSAGES.SIBLING_LIVING_WITH_PARENTS_INVALID),
-  body('siblings.*.ownHouse').optional({ nullable: true, checkFalsy: true }).isBoolean().withMessage(VALIDATION_MESSAGES.SIBLING_OWN_HOUSE_INVALID)
+  ...siblingValidation,
+  ...externalScholarshipValidation
 ]
 
 
@@ -359,13 +395,9 @@ export const validateUpdateStudent = [
         return Promise.reject(VALIDATION_MESSAGES.COLLEGE_SCHOOL_ID_NOT_FOUND);
       }
     }),
-  body('gwa').optional({ nullable: true, checkFalsy: true }).isFloat({ min: 1, max: 5 }).withMessage(VALIDATION_MESSAGES.GWA_INVALID)
-    .custom(value => {
-        if (value < 1 || value > 5) {
-            throw new Error(VALIDATION_MESSAGES.GWA_OUT_OF_BOUNDS);
-        }
-        return true;
-    }),
+  ...siblingValidation,
+  ...externalScholarshipValidation,
+  ...gwaValidation,
   ...commonValidationMiddleware,
   validateErrors
 ];
@@ -380,6 +412,9 @@ export const validateStudentRegistration = [
       return Promise.reject(VALIDATION_MESSAGES.EMAIL_IN_USE);
     }
   }),
+  ...siblingValidation,
+  ...externalScholarshipValidation,
+  ...gwaValidation,
   ...commonValidationMiddleware,
   validateErrors
 ];
@@ -687,13 +722,14 @@ export const validateApplyScholarship = [
         return Promise.reject(VALIDATION_MESSAGES.SPONSORSHIP_ID_NOT_FOUND);
       }
   }),
-  body("studentId")
-    .custom(async (studentId, { req }) => {
-
-      const { sponsorshipId } = req.body;
-      const studentAlreadyApplied = await doesStudentAlreadyApplied( studentId, sponsorshipId );
-      if (studentAlreadyApplied) {
-        return Promise.reject(VALIDATION_MESSAGES.STUDENT_ALREADY_APPLIED);
+  // Same rules the grants list shows: open, school, scholarship declaration and existing
+  // scholarship, already applied. Skipped when either id already failed above.
+  body("sponsorshipId")
+    .custom(async (sponsorshipId, { req }) => {
+      if (!validationResult(req).isEmpty()) return true;
+      const { eligible, ineligibleReasons } = await checkEligibility(req.body.studentId, sponsorshipId);
+      if (!eligible) {
+        return Promise.reject(ineligibleReasons.map((r) => r.message).join('; '));
       }
   }),
   validateErrors
@@ -704,6 +740,7 @@ export const validateSponsorship =  [
   // validation and then reaches Prisma, which rejects a String for an Int column and
   // surfaces as an opaque 400. Coerce here so the numeric contract holds end to end.
   body("batchNumber").isInt().withMessage(VALIDATION_MESSAGES.SPONSORSHIP_BATCH_NUMBER_REQUIRED).toInt(),
+  body("allowExistingScholarship").optional({ nullable: true }).isBoolean().withMessage(VALIDATION_MESSAGES.SPONSORSHIP_ALLOW_EXISTING_INVALID).toBoolean(),
   body("durationFrom").isISO8601().withMessage(VALIDATION_MESSAGES.SPONSORSHIP_DURATION_FROM_REQUIRED),
   body("limit").isInt({min: 1}).withMessage(VALIDATION_MESSAGES.SPONSORSHIP_LIMIT_REQUIRED).toInt(),
   body("slot").isInt({min: 1}).withMessage(VALIDATION_MESSAGES.SPONSORSHIP_SLOT_REQUIRED).toInt(),
@@ -780,6 +817,33 @@ export const validateSponsorship =  [
   validateErrors
 ]
 
+/**
+ * Accepts the status case-insensitively and maps the legacy values ('active', 'full') that the
+ * frontend sent before sponsorship status became an enum.
+ */
+const normalizeSponsorshipStatus = (value: unknown) => {
+  const v = String(value).trim().toUpperCase();
+  if (v === 'ACTIVE') return sponsorship_status.OPEN;
+  if (v === 'FULL') return sponsorship_status.CLOSED;
+  return v;
+};
+
+export const validateUpdateSponsorshipStatus = [
+  param('sponsorshipId').isUUID().withMessage(VALIDATION_MESSAGES.SPONSORSHIP_ID_NOT_FOUND)
+    .bail()
+    .custom(async (sponsorshipId) => {
+      if (await checkSponsorshipId(sponsorshipId)) {
+        return Promise.reject(VALIDATION_MESSAGES.SPONSORSHIP_ID_NOT_FOUND);
+      }
+    }),
+  body('status')
+    .exists({ values: 'falsy' }).withMessage(VALIDATION_MESSAGES.SPONSORSHIP_STATUS_INVALID)
+    .bail()
+    .customSanitizer(normalizeSponsorshipStatus)
+    .isIn(Object.values(sponsorship_status)).withMessage(VALIDATION_MESSAGES.SPONSORSHIP_STATUS_INVALID),
+  validateErrors
+];
+
 export const validateQueryParams = [
 
   query('offset')
@@ -812,8 +876,14 @@ export const validateQueryParams = [
 
   query('status')
     .optional({ nullable: true, checkFalsy: true })
-    .isIn(['active', 'full'])
+    .customSanitizer(normalizeSponsorshipStatus)
+    .isIn(Object.values(sponsorship_status))
     .withMessage(VALIDATION_MESSAGES.SPONSORSHIP_FILTER_STATUS_INVALID),
+
+  query('batch_number')
+    .optional({ nullable: true, checkFalsy: true })
+    .isInt({ min: 1 })
+    .withMessage(VALIDATION_MESSAGES.SPONSORSHIP_FILTER_BATCH_INVALID),
 
   query('academic_year_id')
     .optional({ nullable: true, checkFalsy: true })
@@ -908,6 +978,18 @@ export const createAnnouncementValidation = [
       const dontExist = await checkSponsorshipId( sponsorshipId );
       if (dontExist) {
         return Promise.reject(VALIDATION_MESSAGES.SPONSORSHIP_ID_NOT_FOUND);
+      }
+    })
+    .bail()
+    // New links must point at a sponsorship accepting applications. Editing an announcement
+    // whose sponsorship has since closed is still allowed as long as the link is unchanged.
+    .custom( async ( sponsorshipId, { req } ) => {
+      const annId: string | undefined = req.params?.annId;
+      if (annId && (await getAnnouncementSponsorshipId(annId)) === sponsorshipId) {
+        return true;
+      }
+      if (!(await isSponsorshipOpen(sponsorshipId))) {
+        return Promise.reject(VALIDATION_MESSAGES.ANN_SPON_NOT_OPEN);
       }
     }),
   validateErrors
@@ -1117,6 +1199,19 @@ export const validateUpdateCriterionPayload = [
             }
             console.log("Validated criteria column and table")
           };
+
+          // GWA columns have a fixed direction (SHS higher is better, College lower is better)
+          // and cannot be summed/averaged with anything else. The preference is set here so the
+          // saved criterion always matches the scale, whatever was picked in the form.
+          const fixed = c.requiredColumns
+            .map((rc: any) => FIXED_PREFERENCE_COLUMNS[rc.column as ColumnEnum])
+            .filter(Boolean);
+          if (fixed.length > 0) {
+            if (c.requiredColumns.length !== 1) {
+              return Promise.reject(VALIDATION_MESSAGES.CRITERIA_GWA_ALONE);
+            }
+            c.preference = fixed[0];
+          }
         }
       };
 
@@ -1153,6 +1248,30 @@ export const validateUpdateCriterionPayload = [
         ) {
           return Promise.reject(VALIDATION_MESSAGES.PAIRWISE_VALUE_INVALID);
         }
+
+        if (pair.criteriaNameA === pair.criteriaNameB) {
+          return Promise.reject(VALIDATION_MESSAGES.PAIRWISE_SAME_CRITERION);
+        }
+      }
+
+      // AHP needs a complete matrix: every pair compared exactly once.
+      const missing = missingPairs(criteriaNames, pairwise);
+      const uniquePairs = new Set(pairwise.map((p: any) => [p.criteriaNameA, p.criteriaNameB].sort().join('\u0000')));
+      if (missing.length > 0 || uniquePairs.size !== pairwise.length) {
+        return Promise.reject(formatMessage(VALIDATION_MESSAGES.PAIRWISE_INCOMPLETE, {
+          pairs: missing.map(([a, b]) => `"${a}" vs "${b}"`).join(', ') || 'none (a pair is repeated)',
+        }));
+      }
+
+      // Block contradictory comparisons (consistency ratio above 0.10).
+      const consistency = calculateConsistency(buildPairwiseMatrix(criteriaNames, pairwise), criteriaNames);
+      if (!consistency.isConsistent && consistency.worstPair) {
+        const { criterionA, criterionB, given, implied } = consistency.worstPair;
+        return Promise.reject(formatMessage(VALIDATION_MESSAGES.PAIRWISE_INCONSISTENT, {
+          cr: consistency.cr.toFixed(2), a: criterionA, b: criterionB,
+          given: given >= 1 ? given : `1/${Math.round(1 / given)}`,
+          implied: implied >= 1 ? implied.toFixed(1) : `1/${(1 / implied).toFixed(1)}`,
+        }));
       }
       return true;
     }),
@@ -1396,6 +1515,12 @@ const isReportSponsorshipIds = (value: unknown) => {
 };
 
 const REPORT_FORMATS = ['json', 'pdf', 'xlsx'];
+
+export const validateRankingReport = [
+  param('sponsorshipId').isUUID().withMessage(VALIDATION_MESSAGES.SPONSORSHIP_ID_NOT_FOUND),
+  query('format').optional({ values: 'falsy' }).isIn(['pdf', 'xlsx']).withMessage(VALIDATION_MESSAGES.RANKING_REPORT_FORMAT_INVALID),
+  validateErrors,
+];
 const REPORT_GRANTEE_TYPES = ['all', 'active', 'delisted', 'graduated'];
 
 export const validateReportQuery = [

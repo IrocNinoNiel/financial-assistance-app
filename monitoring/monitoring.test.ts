@@ -37,7 +37,8 @@ const granteeRecord = () => ({
     sex: 'Male',
     college_year_level: 3,
     college_program_name: 'BS Computer Science',
-    gwa: 1.75,
+    college_gwa: 1.75,
+    shs_gwa: 92,
     college_school: { school_name: 'ABC University' },
   },
   sponsorship: {
@@ -79,6 +80,8 @@ describe('GET /api/v1/monitoring/grantees', () => {
       yearLevel: 3,
       course: 'BS Computer Science',
       school: 'ABC University',
+      shsGwa: 92,
+      collegeGwa: 1.75,
       gwa: 1.75,
       status: 'ACTIVE',
       statusDate: null,

@@ -12,6 +12,7 @@ export const AWARD_HONORS = [
 export const ERROR_MESSAGES = {
     INVALID_REQUEST: 'The request is invalid.',
     NOT_FOUND: 'Resource not found',
+    RESOURCE_FILE_UNAVAILABLE: 'The file for this resource is not available',
     UNAUTHORIZED: 'Access denied',
     NON_STUDENT_UNAUTHORIZED: 'Access denied only student can access this api',
     SERVER_ERROR: 'An unexpected error occurred',
@@ -138,7 +139,8 @@ export enum TableEnum {
 
 export enum ColumnEnum {
     // Academic
-    GWA = 'gwa',
+    SHS_GWA = 'shs_gwa',
+    COLLEGE_GWA = 'college_gwa',
     COLLEGE_YEAR_LEVEL = 'college_year_level',
     G12_YEAR_OF_GRADUATION = 'g12_year_of_graduation',
 
@@ -166,7 +168,8 @@ export enum ColumnEnum {
 export const TableColumnMap: Record<TableEnum, ColumnEnum[]> = {
     [TableEnum.STUDENT]: [
         // Academic
-        ColumnEnum.GWA,
+        ColumnEnum.SHS_GWA,
+        ColumnEnum.COLLEGE_GWA,
         ColumnEnum.COLLEGE_YEAR_LEVEL,
         ColumnEnum.G12_YEAR_OF_GRADUATION,
 
@@ -188,6 +191,20 @@ export const TableColumnMap: Record<TableEnum, ColumnEnum[]> = {
         ColumnEnum.EXAM_STATUS,
     ],
 };
+
+/**
+ * Columns whose ranking direction is fixed by their scale. A criterion on one of these always
+ * gets this preference, whatever the coordinator picked: SHS GWA (75-100) higher is better,
+ * College GWA (1.0-5.0) lower is better.
+ */
+export const FIXED_PREFERENCE_COLUMNS: Partial<Record<ColumnEnum, 'MIN' | 'MAX'>> = {
+    [ColumnEnum.SHS_GWA]: 'MAX',
+    [ColumnEnum.COLLEGE_GWA]: 'MIN',
+};
+
+/** Fills {placeholders} in a message template. */
+export const formatMessage = (template: string, values: Record<string, string | number>): string =>
+    template.replace(/\{(\w+)\}/g, (_, key) => String(values[key] ?? `{${key}}`));
 
 export const VALIDATION_MESSAGES = {
     GRANTEE_NOT_FOUND: 'Grantee application not found',
@@ -270,11 +287,11 @@ export const VALIDATION_MESSAGES = {
     GUARDIAN_MOBILE_NUMBER_INVALID: 'Guardian\'s mobile number must be valid',
     SIBLINGS_REQUIRED: 'Siblings must be an array of sibling objects',
     SIBLING_NAME_REQUIRED: 'Sibling name is required',
-    SIBLING_BIRTHDATE_INVALID: 'Sibling birthdate must be a valid date',
+    SIBLING_BIRTHDATE_INVALID: 'Sibling birthdate must be a valid date (YYYY-MM-DD) and not in the future',
     SIBLING_AGE_INVALID: 'Sibling age must be a positive integer',
-    SIBLING_STATUS_REQUIRED: 'Sibling status is required',
-    SIBLING_LIVING_WITH_PARENTS_INVALID: 'Sibling livingWithParents must be a boolean',
-    SIBLING_OWN_HOUSE_INVALID: 'Sibling ownHouse must be a boolean',
+    SIBLING_STATUS_REQUIRED: 'Sibling status must be one of: Single, Married, Widowed, Divorced',
+    SIBLING_LIVING_WITH_PARENTS_INVALID: 'Please answer whether the sibling lives with your parents',
+    SIBLING_OWN_HOUSE_INVALID: 'Please answer whether the sibling owns a house',
     PASSWORD_EMPTY: "Invalid Password",
     EMAIL_IN_USE: "Email Already Used",
     USERNAME_IN_USE: "Username Already Used",
@@ -344,7 +361,18 @@ export const VALIDATION_MESSAGES = {
     SPONSORSHIP_REQUIREMENTS_INVALID: "One of the file id in the requirements is invalid or does not exist in the system",
     SPONSORSHIP_FUND_ALLOCATION_INVALID: "fundAllocation must be greater than 0",
     SPONSORSHIP_ALLOWANCE_PER_STUDENT_INVALID: "allowancePerStudent must be greater than 0",
-    SPONSORSHIP_FILTER_STATUS_INVALID: "status must be 'active' or 'full'",
+    SPONSORSHIP_FILTER_STATUS_INVALID: "status must be one of: OPEN, CLOSED, COMPLETED",
+    SPONSORSHIP_STATUS_INVALID: "status must be one of: OPEN, CLOSED, COMPLETED",
+    SPONSORSHIP_FILTER_BATCH_INVALID: "batch_number must be a positive whole number",
+    SPONSORSHIP_NOT_OPEN: "This sponsorship is not accepting applications",
+    ELIGIBILITY_SCHOOL_NOT_SET: "Complete your profile: set your college school to apply to this sponsorship",
+    ELIGIBILITY_SCHOOL_MISMATCH: "This sponsorship is only for students of specific schools",
+    ELIGIBILITY_DECLARATION_MISSING: "Complete your profile: answer whether you currently have another scholarship",
+    ELIGIBILITY_HAS_EXISTING_SCHOLARSHIP: "This sponsorship does not accept students who already have a scholarship",
+    SPONSORSHIP_ALLOW_EXISTING_INVALID: "allowExistingScholarship must be true or false",
+    EXTERNAL_SCHOLARSHIP_INVALID: "Please answer whether you currently have another scholarship",
+    EXTERNAL_SCHOLARSHIP_NAME_REQUIRED: "Please enter the name of your other scholarship (up to 255 characters)",
+    ANN_SPON_NOT_OPEN: "Announcements can only be linked to a sponsorship that is accepting applications",
     SPONSORSHIP_FILTER_ACADEMIC_YEAR_ID_INVALID: "academic_year_id must be a valid UUID",
     SPONSORSHIP_FILTER_SPONSOR_ID_INVALID: "sponsor_id must be a valid UUID",
     SPONSORSHIP_FILTER_DURATION_FROM_INVALID: "duration_from must be a valid ISO 8601 date",
@@ -374,8 +402,9 @@ export const VALIDATION_MESSAGES = {
     ANN_MUN_INVALID_FORMAT: 'municipality ID array must be string of array',
     ANN_ID_REQUIRED: 'Announcement ID is required',
     ANN_NOT_FOUND: 'Announcement not found or your not the owner',
-    GWA_INVALID: 'GWA is Invalid',
-    GWA_OUT_OF_BOUNDS: 'GWA is out of bounds',
+    SHS_GWA_INVALID: 'Senior High GWA must be a number from 75 to 100',
+    COLLEGE_GWA_INVALID: 'College GWA must be a number from 1.0 to 5.0',
+    CRITERIA_GWA_ALONE: 'A GWA criterion must use only one GWA column (Senior High or College), not combined with other columns',
     BATCH_NO_REQUIRED: "Batch No Required",
     BATCH_NO_NOT_EXIST: "Sponsorship don't have this batch no",
     SCHEDULE_TYPE_REQUIRED: "scheduleType is required",
@@ -412,6 +441,16 @@ export const VALIDATION_MESSAGES = {
     PAIRWISE_CRITERIA_A_INVALID: 'Please review Criteria A if its valid',
     PAIRWISE_CRITERIA_B_INVALID: 'Please review Criteria B if its valid',
     PAIRWISE_VALUE_INVALID: 'Pairwise comparison value between A and b must be an integer from 1 to 9',
+    PAIRWISE_INCOMPLETE: 'Every pair of criteria must be compared exactly once. Missing: {pairs}',
+    PAIRWISE_SAME_CRITERION: 'A criterion cannot be compared with itself',
+    PAIRWISE_INCONSISTENT: 'The comparisons are inconsistent (CR = {cr}; it must be 0.10 or less). Start by reviewing "{a}" vs "{b}": you rated it {given}, the other comparisons imply about {implied}.',
+    RANKING_NO_CRITERIA: 'Ranking is not possible yet: set up the criteria and their pairwise comparisons for this sponsorship first.',
+    RANKING_INCOMPLETE: 'Ranking is blocked: not every pair of criteria has been compared. Update the criteria first.',
+    RANKING_NO_APPLICANTS: 'There are no applicants waiting in Ranking Selection to rank.',
+    RANKING_NOT_FINALIZED: 'Finalize the ranking (with this applicant in it) before marking the applicant as ranked.',
+    RANKING_REPORT_NOT_FINALIZED: 'There is no finalized ranking for this sponsorship yet.',
+    RANKING_REPORT_FORMAT_INVALID: "format must be 'pdf' or 'xlsx'",
+    RANKING_INCONSISTENT: 'Ranking is blocked: the criteria comparisons for this sponsorship are inconsistent (CR = {cr}; it must be 0.10 or less). Update the criteria first.',
     CRITERION_DUPLICATE: 'Duplicate criterion names are not allowed in the criteria array.',
     CUSTOM_INPUT_ARRAY_INVALID: 'Payload must be an array',
     CUSTOM_INPUT_SPON_ID_INVALID: 'sponsorshipId must be a valid UUID',

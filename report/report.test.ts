@@ -63,7 +63,7 @@ const grantee = (overrides: any = {}, student: any = {}) => ({
     sex: 'Female',
     college_program_name: 'BS Nursing',
     college_year_level: 2,
-    gwa: 1.5,
+    college_gwa: 1.5,
     father_income: 10000,
     mother_income: 5000,
     guardian_income: null,
@@ -383,9 +383,9 @@ describe('ad hoc report', () => {
 
   it('sorts by a selected field with empty values last', async () => {
     __mockPrisma.sponsorshipApplication.findMany.mockResolvedValue([
-      grantee({}, { first_name: 'A', gwa: 2.0 }),
-      grantee({}, { first_name: 'B', gwa: null }),
-      grantee({}, { first_name: 'C', gwa: 1.25 }),
+      grantee({}, { first_name: 'A', college_gwa: 2.0 }),
+      grantee({}, { first_name: 'B', college_gwa: null }),
+      grantee({}, { first_name: 'C', college_gwa: 1.25 }),
     ]);
     __mockPrisma.sponsorshipApplication.count.mockResolvedValue(3);
 
