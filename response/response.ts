@@ -12,6 +12,7 @@ import {
   UnAuthorisedResponseEntity,
   UpdatedResponseEntity,
 } from './responseEntities';
+import { ERROR_MESSAGES } from '../utils/constant';
 
 const ok = (req: Request, res: Response, data: any) => {
   return res.status(StatusCodes.OK).send(new SuccessResponseEntity(data));
@@ -45,10 +46,21 @@ const unauthorised = (req: Request, res: Response) => {
     .send(new UnAuthorisedResponseEntity());
 };
 
+/** Raw database errors hold folder paths and code: log them and send a general message. */
+const withoutInternals = (errorDetails: any): any => {
+  if (Array.isArray(errorDetails?.errors)) {
+    return { ...errorDetails, errors: errorDetails.errors.map((e: any) => ({ ...e, msg: withoutInternals(e.msg) })) };
+  }
+  const text = typeof errorDetails === 'string' ? errorDetails : errorDetails?.message;
+  if (typeof text !== 'string' || !/prisma/i.test(text)) return errorDetails;
+  console.error(text);
+  return ERROR_MESSAGES.SERVER_ERROR;
+};
+
 const invalidRequest = (req: Request, res: Response, errorDetails:any) => {
   return res
     .status(StatusCodes.BAD_REQUEST)
-    .send(new InvalidResponseEntity(errorDetails));
+    .send(new InvalidResponseEntity(withoutInternals(errorDetails)));
 };
 
 const forbidden = (req: Request, res: Response, errorDetails: any) => {
@@ -60,7 +72,7 @@ const forbidden = (req: Request, res: Response, errorDetails: any) => {
 const internalServerError = (req: Request, res: Response, errorDetails: any) => {
   return res
     .status(StatusCodes.INTERNAL_SERVER_ERROR)
-    .send(new InternalServerErrorEntity(errorDetails));
+    .send(new InternalServerErrorEntity(withoutInternals(errorDetails)));
 };
 
 

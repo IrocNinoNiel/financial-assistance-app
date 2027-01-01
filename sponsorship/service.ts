@@ -23,6 +23,7 @@ import {
   uuidToBinary,
 } from "../utils";
 import {
+  sponsorshipDisplayName,
   toApplyScholarship,
   toApplyScholarshipResponse,
   toConvertedApplicants,
@@ -64,7 +65,7 @@ import {
   getOneStudentSponsorshipRepo,
   getAllSponsorshipStudent,
   adjustStudentEligibilityStatusRepo,
-  generateAppIdRepo,
+  getLastAppIdRepo,
   findAppId,
   checkBatchRepo,
   getCategoryCriterionRepo,
@@ -91,11 +92,14 @@ import {
   getPairwiseMatrixRepo,
   getQualifiedApplicants,
   getRequiredColumn,
-  getColumnData,
-  getCriterionCustomInputValue,
+  getCustomInputValuesRepo,
+  getStudentColumnsRepo,
+  getCoordinatorIdRepo,
+  lockSponsorshipRepo,
   getAllApplicantsByStageRepo,
-  countNumberOfGrantee,
-  getSponsorshipBatchNumber,
+  countGranteesRepo,
+  getAwardNumbersRepo,
+  lockSponsorshipForAwardRepo,
   cancelStudentApplicationRepo,
 } from "./repository";
 import {
@@ -138,13 +142,17 @@ import {
   UpdateStudentStatusRequest,
 } from "../utils/types";
 import { getStudentCollegeSchoolRepo } from "../student/repository";
-import { createRankingResultRepo, findOpenSponsorshipIdsRepo, getActiveRankingResultRepo, getEligibilitySponsorshipRepo, getEligibilityStudentRepo, isStudentInActiveRankingRepo, updateSponsorshipActiveRepo, updateSponsorshipStatusRepo } from "./repository";
-import { Eligibility, EligibilityStudent, evaluateEligibility } from "./eligibility";
+import { getOpenSponsorshipSummariesRepo, getRuleStudentsRepo, getSponsorshipRulesRepo, replaceSponsorshipCitymunsRepo, createRankingResultRepo, findOpenSponsorshipIdsRepo, getActiveRankingResultRepo, getEligibilitySponsorshipRepo, getEligibilityStudentRepo, isStudentInActiveRankingRepo, updateSponsorshipActiveRepo, updateSponsorshipStatusRepo } from "./repository";
+import { Eligibility, EligibilityStudent, evaluateEligibility, evaluateRules, hasRules, missingData, RuleFailure } from "./eligibility";
 import { sponsorship_status } from "@prisma/client";
+import { nextAwardNumber } from "./award";
+import { documentUrl } from "../file/signedLink";
+import { getUserRole } from "../authentication/service";
+import { TableEnum } from "../utils/constant";
+import { getActiveRunOfSponsorshipRepo } from "../matching/repository";
 import { getAllFileOfStudent, getBulkFileOfStudents } from "../file/service";
-import { countApplicantsAlreadyApproved, getSponsorshipLimit } from "../user/repository";
 import { buildPairwiseMatrix, calculateAHPWeights, calculateConsistency, missingPairs, PairwiseInput, topsis } from "../utils/ranking";
-import { formatMessage, VALIDATION_MESSAGES } from "../utils/constant";
+import { ColumnEnum, formatMessage, GRANTEE_STATUSES, VALIDATION_MESSAGES } from "../utils/constant";
 import { Console } from "console";
 const prisma = new PrismaClient({
   log: ["query", "info", "warn", "error"],
@@ -207,11 +215,33 @@ export const createSponsorship = async (
       await createSponsorshipRequirementRepo(convertedSponReq, prisma);
     }
 
+    if (payload.citymunIds?.length) {
+      await replaceSponsorshipCitymunsRepo(sponsorshipId, payload.citymunIds, prisma);
+    }
+
     const sponsorshipData = await getOneSponsorshipRepo(sponsorshipId, prisma);
     return toSponsorshipResponse(sponsorshipData);
   }, {
     timeout: 30000 // in milliseconds
   });
+};
+
+const groupFilesByStudent = (files: any[]): Record<string, any[]> => {
+  const byStudent: Record<string, any[]> = {};
+  for (const file of files) {
+    (byStudent[binaryToUuid(file.student_id)] ??= []).push({
+      name: file.file_name,
+      fileUrl: documentUrl(file.file_name),
+      fileType: file.fileType.name,
+    });
+  }
+  return byStudent;
+};
+
+/** True when the sponsorship exists and is handled by another coordinator. */
+export const isOtherCoordinatorsSponsorship = async (sponsorshipId: string, userId: string): Promise<boolean> => {
+  const coordinatorId = await getCoordinatorIdRepo(sponsorshipId, prisma);
+  return !!coordinatorId && binaryToUuid(coordinatorId) !== userId.toLowerCase();
 };
 
 export const applyToSponsorship = async (
@@ -222,11 +252,16 @@ export const applyToSponsorship = async (
   const userId = userDetails.userId;
 
   return await prisma.$transaction(async (prisma) => {
-    const appId = await generateAppId(payload.sponsorshipId);
+    // Applications to one sponsorship run one at a time, so a double click cannot apply twice and
+    // two students cannot get the same number.
+    await lockSponsorshipRepo(payload.sponsorshipId, prisma);
+    if (await doesStudentAlreadyAppliedRepo(payload.studentId, payload.sponsorshipId, prisma as any)) {
+      throw new Error(VALIDATION_MESSAGES.STUDENT_ALREADY_APPLIED);
+    }
+    const appId = await generateAppId(payload.sponsorshipId, prisma);
     const apply: Prisma.sponsorshipApplicationUncheckedCreateInput =
       toApplyScholarship(payload, appId, userId);
     const data: any = await applyToSponsorshipRepo(apply, prisma);
-    console.log("data apply", data);
     return toApplyScholarshipResponse(data);
   }, {
     timeout: 30000 // in milliseconds
@@ -250,20 +285,7 @@ export const checkRemainingSlot = async (
     },
   });
   
-  return sponsorship.slot == currentApplicantsCount;
-};
-
-export const checkSponsorshipLimit = async (
-  payload: UpdateStudentStatusRequest
-): Promise<boolean> => {
-
-  if(payload.appStage == APPLICATION_STAGE.FINAS_PROPER && APPLICATION_STATUS.AWARDED) {
-    const sponsorship = await getSponsorshipLimit( payload.sponsorshipId );
-    const currentApprovedApplicants = await countApplicantsAlreadyApproved( payload.sponsorshipId );
-    return sponsorship.limit <= currentApprovedApplicants;
-  }
-
-  return false;
+  return currentApplicantsCount >= sponsorship.slot;
 };
 
 export const cancelStudentApplication = async (
@@ -302,9 +324,7 @@ export const getAllStudentSponsorship = async (
     return { data: [], total: 0 };
   }
 
-  const studentFiles: any[] = await getAllFileOfStudent(
-    binaryToUuid(data[0].student.user_id)
-  );
+  const studentFiles: any[] = await getAllFileOfStudent(studentId);
 
   return {
     data: data.map((e) => toApplyScholarshipResponse(e, studentFiles)),
@@ -318,10 +338,9 @@ export const getOneStudentSponsorship = async (
 ): Promise<ApplySponsorshipResponse> => {
   const userDetails = extractUserFromToken(authHeader);
   const userId = userDetails.userId;
-  const data: any = await getOneStudentSponsorshipRepo(sponsorshipId, prisma);
-  const studentFiles: any[] = await getAllFileOfStudent(
-    binaryToUuid(data.student.user_id)
-  );
+  const data: any = await getOneStudentSponsorshipRepo(sponsorshipId, userId, prisma);
+  if (!data) throw new Error(VALIDATION_MESSAGES.APPLICATION_NOT_FOUND);
+  const studentFiles: any[] = await getAllFileOfStudent(binaryToUuid(data.student_id));
 
   return toApplyScholarshipResponse(data, studentFiles);
 };
@@ -336,12 +355,18 @@ export const updateSponsorship = async (
 
   return await prisma.$transaction(async (prisma) => {
     // Status is changed only through PATCH .../status: editing must not reopen a closed sponsorship.
-    const { status, ...data } = toSponsorshipModel(payload, userId);
+    // The coordinator stays the same too: an admin's edit must not take the sponsorship over.
+    const { status, coordinator_id, created_by, ...data } = toSponsorshipModel(payload, userId);
     await updateSponsorshipRepo(sponsorshipId, data, prisma);
 
     // delete school and requirements inside that sponsor
     await deleteAllSponsorshipSchools(sponsorshipId, prisma);
     await deleteAllSponsorshipRequirements(sponsorshipId, prisma);
+
+    // Left out (e.g. by an older client) = keep the residency rule as it is.
+    if (payload.citymunIds !== undefined) {
+      await replaceSponsorshipCitymunsRepo(sponsorshipId, payload.citymunIds ?? [], prisma);
+    }
 
     // create SponsorshipSchool data
     if (payload.sponsorshipSchool && payload.sponsorshipSchool.length > 0) {
@@ -376,8 +401,9 @@ export const getAllSponsorship = async (
     extractUserFromToken(authHeader);
   const userId: string = userDetails.userId;
 
+  const isAdmin = (await getUserRole(userId)) === "system admin";
   const whereCondition: any = {
-    coordinator_id: uuidToBinary(userId),
+    ...(isAdmin ? {} : { coordinator_id: uuidToBinary(userId) }),
     record_status: RecordStatus.ACTIVE,
   };
 
@@ -405,14 +431,7 @@ export const getAllSponsorship = async (
 
   const bulkFiles = await getBulkFileOfStudents(studentIds);
 
-  const filesByStudent = bulkFiles.reduce((acc, file) => {
-    if (!acc[file.student_id]) acc[binaryToUuid(file.student_id)] = [];
-    acc[binaryToUuid(file.student_id)].push({
-      name: file.file_name,
-      fileType: file.fileType.name,
-    });
-    return acc;
-  }, {});
+  const filesByStudent = groupFilesByStudent(bulkFiles);
 
   const result = data.map((item: GetAllSponsorshipType) => {
     if (item.sponsorshipApplication) {
@@ -466,6 +485,31 @@ const loadEligibilityStudent = async (studentId: string): Promise<EligibilityStu
   };
 };
 
+/** Open sponsorships a student could apply to now and whose eligibility rules they already pass. */
+export const getQualifiedOpenSponsorships = async (studentId: string): Promise<{ sponsorshipId: string; name: string }[]> => {
+  const [student, openIds, ruleStudents] = await Promise.all([
+    loadEligibilityStudent(studentId),
+    findOpenSponsorshipIdsRepo(prisma),
+    getRuleStudentsRepo([studentId], prisma),
+  ]);
+  const ruleStudent = ruleStudents.get(studentId.toLowerCase());
+  if (openIds.length === 0 || !ruleStudent) return [];
+  const [sponsorships, rules] = await Promise.all([
+    getOpenSponsorshipSummariesRepo(openIds as Uint8Array<ArrayBuffer>[], prisma),
+    getSponsorshipRulesRepo(openIds.map(binaryToUuid), prisma),
+  ]);
+  return sponsorships
+    .filter((s) => {
+      const id = binaryToUuid(s.id);
+      const { eligible } = evaluateEligibility(student, {
+        id, isOpen: true, schoolIds: s.schools.map((x: any) => binaryToUuid(x.school_id)),
+        allowExistingScholarship: s.allow_existing_scholarship ?? true,
+      });
+      return eligible && evaluateRules(ruleStudent, rules.get(id)).length === 0;
+    })
+    .map((s) => ({ sponsorshipId: binaryToUuid(s.id), name: sponsorshipDisplayName(s.name, s.batch_number) }));
+};
+
 /** The same eligibility rules the grants list shows, for one student and one sponsorship. */
 export const checkEligibility = async (studentId: string, sponsorshipId: string): Promise<Eligibility> => {
   const [student, sponsorship, isOpen] = await Promise.all([
@@ -512,14 +556,7 @@ export const getOneSponsorship = async (
 
   const bulkFiles = await getBulkFileOfStudents(studentIds);
 
-  const filesByStudent = bulkFiles.reduce((acc, file) => {
-    if (!acc[file.student_id]) acc[binaryToUuid(file.student_id)] = [];
-    acc[binaryToUuid(file.student_id)].push({
-      name: file.file_name,
-      fileType: file.fileType.name,
-    });
-    return acc;
-  }, {});
+  const filesByStudent = groupFilesByStudent(bulkFiles);
 
   if (data.sponsorshipApplication) {
     data.sponsorshipApplication.forEach((app) => {
@@ -554,6 +591,12 @@ const summarizeConsistency = (pairwise: SponsorshipCriteriaPairwise[]): Sponsors
   };
 };
 
+/** While a sponsorship is in a draft or confirmed matching run, only that run may award it. */
+const assertNotInMatchingRun = async (sponsorshipId: string, prisma: any): Promise<void> => {
+  const run = await getActiveRunOfSponsorshipRepo(sponsorshipId, prisma);
+  if (run) throw new Error(formatMessage(VALIDATION_MESSAGES.MATCHING_RUN_ACTIVE, { name: run.name }));
+};
+
 export const adjustStudentEligibilityStatus = async (
   studentId: string,
   details: UpdateStudentStatusRequest,
@@ -561,7 +604,6 @@ export const adjustStudentEligibilityStatus = async (
 ) => {
   const userDetails = extractUserFromToken(authHeader);
   const userId = userDetails.userId;
-  let awardNumber: string = null;
 
   // Awarding from the ranking stage must follow a finalized (frozen) ranking that includes
   // this student, so every award can be traced back to a saved result.
@@ -577,19 +619,33 @@ export const adjustStudentEligibilityStatus = async (
     details.appStatus = next.nextStatus;
   }
 
-  if(next && details.appStage == APPLICATION_STAGE.FINAS_PROPER) {
-
-    // coung grantee
-    const sponsorship = await getSponsorshipBatchNumber(details.sponsorshipId, prisma);
-    const granteeCount = await countNumberOfGrantee( prisma, details.sponsorshipId);
-    const batchNumber = String(sponsorship.batch_number).padStart(3, "0");
-    const granteeNumber = String(granteeCount + 1).padStart(4, "0");
-
-    awardNumber = "AWD-" + batchNumber +"-"+ granteeNumber;
-  }
+  const isAward = details.appStage == APPLICATION_STAGE.FINAS_PROPER && details.appStatus == APPLICATION_STATUS.AWARDED;
 
   return await prisma.$transaction(async (prisma) => {
+    // Awards run one at a time, so two cannot take the same seat or number.
+    const sponsorship = isAward ? await lockSponsorshipForAwardRepo(details.sponsorshipId, prisma) : null;
     const app = await findAppId(prisma, studentId, details.sponsorshipId);
+    // Keep a number that was already issued: re-saving an awarded student must not change it.
+    let awardNumber: string | null = app.award_number ?? null;
+
+    if (isAward) {
+      if (!sponsorship) throw new Error(VALIDATION_MESSAGES.SPONSORSHIP_ID_NOT_FOUND);
+
+      // A current grantee already holds a seat.
+      const needsSeat = !GRANTEE_STATUSES.includes(app.application_status);
+      if (needsSeat) {
+        // Also covers AWARDED sent directly, which skips the RANKED check above.
+        if (!(await isStudentInActiveRankingRepo(details.sponsorshipId, studentId, prisma))) {
+          throw new Error(VALIDATION_MESSAGES.RANKING_NOT_FINALIZED);
+        }
+        await assertNotInMatchingRun(details.sponsorshipId, prisma);
+        if ((await countGranteesRepo(prisma, details.sponsorshipId)) >= sponsorship.limit) {
+          throw new Error(VALIDATION_MESSAGES.LIMIT_REACHED);
+        }
+      }
+      awardNumber ??= nextAwardNumber(sponsorship.batch_number, await getAwardNumbersRepo(prisma, sponsorship.batch_number));
+    }
+
     const converted: UpdateStudentStatus = toUpdateStatusModel(
       details,
       studentId,
@@ -737,11 +793,21 @@ export type RankingCriterion = {
 
 export type RankingRow = SawScoreType & { appId: string };
 
+/** An applicant left out of the ranking: fails an eligibility rule or has no value for a criterion. */
+export type ExcludedApplicant = {
+  studentId: string;
+  appId: string;
+  name: string;
+  reasons: RuleFailure[];
+};
+
 export type RankingComputation = {
   sponsorshipId: string;
   criteria: RankingCriterion[];
   consistency: { n: number; lambdaMax: number; ci: number; ri: number; cr: number };
   results: RankingRow[];
+  /** Not ranked and not part of anyone else's score. */
+  excluded: ExcludedApplicant[];
 };
 
 /**
@@ -794,20 +860,46 @@ export const computeRanking = async (sponsorshipId: string): Promise<RankingComp
 
   const applicants: QualifiedApplicants[] = await getQualifiedApplicants(sponsorshipId, prisma);
   if (applicants.length === 0) {
-    return { sponsorshipId, criteria, consistency: summary, results: [] };
+    return { sponsorshipId, criteria, consistency: summary, results: [], excluded: [] };
   }
   const applicantsConverted: QualifiedApplicantsConverted[] = applicants.map((e) => toConvertedQualifiedApplicants(e));
   const appIdByStudent = new Map(applicantsConverted.map((a) => [a.studentId, a.appId]));
 
   const processedApplicants: Record<string, any>[] = await processApplicantsData(applicantsConverted, criteriaOrder);
+
+  const rules = (await getSponsorshipRulesRepo([sponsorshipId], prisma)).get(sponsorshipId.toLowerCase());
+  const ruleStudents = rules && hasRules(rules)
+    ? await getRuleStudentsRepo(applicantsConverted.map((a) => a.studentId), prisma)
+    : null;
+
+  // Ineligible applicants stay out of the pool, because TOPSIS scores depend on who is in it.
+  // A blank must not be scored as 0: for "lower is better" criteria that would be the best value.
+  const excluded: ExcludedApplicant[] = [];
+  const complete = processedApplicants.filter((applicant) => {
+    const ruleStudent = ruleStudents?.get(applicant.id);
+    const reasons: RuleFailure[] = [
+      ...(ruleStudent ? evaluateRules(ruleStudent, rules) : []),
+      ...criteriaOrder.filter((c) => applicant[c.criterionAName] === null).map((c) => missingData(c.label)),
+    ];
+    if (reasons.length === 0) return true;
+    excluded.push({
+      studentId: applicant.id,
+      appId: appIdByStudent.get(applicant.id) ?? null,
+      name: applicant.name,
+      reasons,
+    });
+    return false;
+  });
+
   const isBenefit = criteriaOrder.map((c) => c.preference === Preference.MAX);
-  const ranked = topsis(processedApplicants, names, isBenefit, consistency.weights);
+  const ranked = topsis(complete, names, isBenefit, consistency.weights);
 
   return {
     sponsorshipId,
     criteria,
     consistency: summary,
     results: ranked.map((row) => ({ ...row, appId: appIdByStudent.get(row.id) ?? null })),
+    excluded,
   };
 };
 
@@ -896,7 +988,6 @@ export const updateSponsorshipCriterion = async (
           categoryCriterionId,
           sponsorshipId
         );
-        console.log("data",convertedData);
 
         // Create or update the sponsorship criterion
         const sponsorshipCriterion = criteria
@@ -1003,7 +1094,6 @@ const handleCriterion = async (
   } else if (action == "UPDATE") {
     return await updateSponsorshipCriterionRepo(convertedData, id, prisma);
   }
-  console.log(criterionArray);
   for (const data of sponsorshipCriterionData) {
     const criteria = criterionArray.find((c) => c.name === data.name);
     if (!criteria) {
@@ -1128,7 +1218,6 @@ const syncRequiredColumns = async (
   }
 
   if (bulk.length > 0) {
-    console.log("bulk", bulk);
     await createManyRequiredColumnRepo(bulk, prisma);
   }
 
@@ -1239,82 +1328,86 @@ const syncPairwiseCriterion = async (
 };
 
 
-async function generateAppId(sponsorshipId: string) {
-  const currentYear = new Date().getFullYear();
-  const count: number = await generateAppIdRepo(sponsorshipId, prisma);
-  const nextNumber = count + 1;
+const generateAppId = async (sponsorshipId: string, prisma: any): Promise<string> => {
+  const year = new Date().getFullYear();
+  const last = await getLastAppIdRepo(sponsorshipId, year, prisma);
+  const next = last ? Number(last.split("-")[1]) + 1 : 1;
+  return `${year}-${String(next).padStart(5, "0")}`;
+};
 
-  // Pad the number with leading zeros
-  const paddedNumber = String(nextNumber).padStart(5, "0");
+type ColumnValue = { column: string; value: number | boolean | null };
 
-  // Formulate app_id
-  const appId = `${currentYear}-${paddedNumber}`;
+const YES_NO_COLUMNS: string[] = [
+  ColumnEnum.IS_SOLO_PARENT, ColumnEnum.IS_CHILD_OF_SOLO_PARENT, ColumnEnum.IS_INDIGENOUS_PEOPLE,
+  ColumnEnum.IS_SPED, ColumnEnum.IS_PWD,
+];
+const INCOME_COLUMNS: string[] = [ColumnEnum.FATHER_INCOME, ColumnEnum.MOTHER_INCOME, ColumnEnum.GUARDIAN_INCOME];
 
-  return appId;
-}
+/**
+ * A criterion's value from its student columns, or null when a needed one is blank. Two blanks
+ * are fine: an unanswered yes/no means No, and a missing income counts as 0 as long as another
+ * income is filled in (e.g. no guardian).
+ */
+const criterionValue = (values: ColumnValue[], dataSource: DataSource, formulaType: FormulaType | null): number | null => {
+  if (values.length === 0) return 0;
 
-const processApplicantsData = async ( 
-  applicantsConverted: QualifiedApplicantsConverted[], 
+  const hasIncome = values.some((v) => INCOME_COLUMNS.includes(v.column) && v.value !== null);
+  const numbers = values.map(({ column, value }) => {
+    if (value !== null) return Number(value);
+    if (YES_NO_COLUMNS.includes(column)) return 0;
+    return hasIncome && INCOME_COLUMNS.includes(column) ? 0 : null;
+  });
+
+  // A plain column criterion uses a single column (the last one, if several were saved).
+  if (dataSource === DataSource.COLUMN) return numbers[numbers.length - 1];
+  if (numbers.includes(null)) return null;
+
+  const total = numbers.reduce((sum, n) => sum + n, 0);
+  return formulaType === FormulaType.AVG ? total / numbers.length : total;
+};
+
+/** Interview and exam results as a score. Pending is null: there is no result to rank by yet. */
+const EVALUATION_SCORE: Record<EvaluationStatus, number | null> = { PASSED: 1, FAILED: 0, PENDING: null };
+
+/** Each applicant's value per criterion. The number of queries depends on the criteria, not on the applicants. */
+const processApplicantsData = async (
+  applicants: QualifiedApplicantsConverted[],
   criteriaOrder: CriteriaPairwiseConverted[],
-) : Promise<Record<string, any>[]> => {
+): Promise<Record<string, any>[]> => {
+  const studentIds = applicants.map((a) => a.studentId);
+  const isColumnBased = (c: CriteriaPairwiseConverted) => c.dataSource === DataSource.COLUMN || c.dataSource === DataSource.COMPUTED;
 
-  const applicantsDetails: Record<string, any>[] = [];
-  console.log("applicants lenght",applicantsConverted.length);
-  //loop through the applicants
-  for(const applicant of applicantsConverted) {
-    const dynamicObject: Record<string, any> = {};
-    dynamicObject['id'] = applicant.studentId;
-    dynamicObject['name'] = applicant.student.first_name + ' ' + applicant.student.middle_name + ' ' + applicant.student.last_name;
-    //loop through each criteria to get the value
-    for(const criteria of criteriaOrder) {
-      console.log("criteria 123", criteria);
-      switch (criteria.dataSource) {
-        case DataSource.COLUMN:
-          const requiredColumn: criterionRequiredColumn[] = await getRequiredColumn( criteria.criterionAId, prisma );
-          let total = 0;
-
-          if(requiredColumn.length > 0) {
-            for( const cfg of requiredColumn ) {
-              const tableName: string  = cfg.table;  
-              const columnName: string = cfg.column; 
-              const record: number = await getColumnData( tableName, columnName, applicant.studentId, prisma );
-              console.log(`${criteria.criterionAName} value :`, record);
-              total = record;
-            }
-          }
-          dynamicObject[criteria.criterionAName] = total;
-          break;
-        case DataSource.COMPUTED:
-          const requiredColumnComputed: criterionRequiredColumn[] = await getRequiredColumn( criteria.criterionAId, prisma );
-          let totalComputed = 0;
-
-          if(requiredColumnComputed.length > 0) {
-            for( const cfg of requiredColumnComputed ) {
-              const tableName: string  = cfg.table;  
-              const columnName: string = cfg.column; 
-              const record: number = await getColumnData( tableName, columnName, applicant.studentId, prisma );
-              console.log(`${criteria.criterionAName} value :`, record);
-              totalComputed += record;
-            }
-
-            totalComputed = criteria.formulaType == FormulaType.AVG ? totalComputed / requiredColumnComputed.length : totalComputed;
-          }
-
-          dynamicObject[criteria.criterionAName] = totalComputed;
-          break;
-      
-        default:
-          console.log("custom input", criteria);
-          const value: number = await getCriterionCustomInputValue( criteria.criterionAId, applicant.studentId, prisma);
-          dynamicObject[criteria.criterionAName] = value;
-          break;
-      }
-    }
-    applicantsDetails.push(dynamicObject);
+  const requiredColumns = new Map<string, criterionRequiredColumn[]>();
+  const customValues = new Map<string, Map<string, number>>();
+  for (const criterion of criteriaOrder) {
+    if (isColumnBased(criterion)) requiredColumns.set(criterion.criterionAId, await getRequiredColumn(criterion.criterionAId, prisma));
+    else customValues.set(criterion.criterionAId, await getCustomInputValuesRepo(criterion.criterionAId, studentIds, prisma));
   }
+  const studentColumns = [...requiredColumns.values()].flat().filter((c) => c.table === TableEnum.STUDENT).map((c) => c.column);
+  const students = await getStudentColumnsRepo(studentIds, studentColumns, prisma);
 
-  console.log("applicants details", applicantsDetails);
-  return applicantsDetails;
+  return applicants.map((applicant) => {
+    const evaluations: Record<string, number | null> = {
+      [ColumnEnum.INTERVIEW_STATUS]: EVALUATION_SCORE[applicant.interviewStatus] ?? null,
+      [ColumnEnum.EXAM_STATUS]: EVALUATION_SCORE[applicant.examStatus] ?? null,
+    };
+    const { first_name, middle_name, last_name } = applicant.student;
+    const row: Record<string, any> = { id: applicant.studentId, name: `${first_name} ${middle_name} ${last_name}` };
+
+    for (const criterion of criteriaOrder) {
+      row[criterion.criterionAName] = isColumnBased(criterion)
+        ? criterionValue(
+            requiredColumns.get(criterion.criterionAId).map(({ table, column }) => ({
+              column,
+              value: table === TableEnum.SPONSORSHIP_APPLICATION ? evaluations[column] : students.get(applicant.studentId)?.[column] ?? null,
+            })),
+            criterion.dataSource,
+            criterion.formulaType,
+          )
+        : customValues.get(criterion.criterionAId).get(applicant.studentId) ?? null;
+    }
+    return row;
+  });
 }
 
 function normalizeSAW(data: Record<string, any>[], criteria: string[], isBenefit: boolean[]): number[][] {
@@ -1343,12 +1436,16 @@ function calculateSAWScores(normalizedMatrix: number[][], weights: number[], app
   });
 }
 
+/** Coordinators see the applicants of their own sponsorships; admins see all. */
 export const getAllApplicantsByStage = async (
-  params: QueryParams
+  params: QueryParams,
+  authHeader: string
 ): Promise<ConvertedGetAllApplicantsByStageResult> => {
 
+  const { userId } = extractUserFromToken(authHeader);
+  const isAdmin = (await getUserRole(userId)) === "system admin";
   const data: GetAllApplicantsByStageResult = await getAllApplicantsByStageRepo(
-    params, prisma
+    params, prisma, isAdmin ? undefined : userId
   );
 
   const converted: applicants[] = data.data.map( e => toConvertedApplicants(e));
@@ -1406,6 +1503,7 @@ export type RankingSnapshot = {
     score: number; sPlus: number; sMinus: number;
     breakdown: Record<string, { raw: number; normalized: number; weighted: number }>;
   }[];
+  excluded: ExcludedApplicant[];
 };
 
 const toRankingSnapshot = (r: any): RankingSnapshot => ({
@@ -1425,6 +1523,9 @@ const toRankingSnapshot = (r: any): RankingSnapshot => ({
     sMinus: e.s_minus,
     breakdown: e.breakdown,
   })),
+  excluded: (r.exclusions ?? []).map((e: any) => ({
+    studentId: binaryToUuid(e.student_id), appId: e.app_id ?? null, name: e.student_name, reasons: e.reasons,
+  })),
 });
 
 /** Live ranking with weights, consistency and the full per-criterion breakdown (not saved). */
@@ -1434,11 +1535,17 @@ export const previewRanking = async (sponsorshipId: string): Promise<RankingComp
  * Freezes the current ranking: recomputes it and stores weights, consistency and every row.
  * Replaces the previous active snapshot (which is kept as history).
  */
-export const finalizeRanking = async (sponsorshipId: string, authHeader: string): Promise<RankingSnapshot> => {
+export const finalizeRanking = async (
+  sponsorshipId: string,
+  authHeader: string
+): Promise<RankingSnapshot> => {
   const { userId } = extractUserFromToken(authHeader);
+  await assertNotInMatchingRun(sponsorshipId, prisma);
   const ranking = await computeRanking(sponsorshipId);
   if (ranking.results.length === 0) {
-    throw new Error(VALIDATION_MESSAGES.RANKING_NO_APPLICANTS);
+    throw new Error(
+      ranking.excluded.length > 0 ? VALIDATION_MESSAGES.RANKING_ALL_EXCLUDED : VALIDATION_MESSAGES.RANKING_NO_APPLICANTS
+    );
   }
 
   const saved = await prisma.$transaction(async (tx) => createRankingResultRepo(tx, {
@@ -1451,6 +1558,7 @@ export const finalizeRanking = async (sponsorshipId: string, authHeader: string)
       studentId: r.id, appId: r.appId, studentName: r.name, rank: r.rank,
       score: r.score, sPlus: r.sPlus, sMinus: r.sMinus, breakdown: r.breakdown,
     })),
+    excluded: ranking.excluded,
   }));
   return toRankingSnapshot(saved);
 };

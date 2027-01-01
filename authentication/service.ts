@@ -1,13 +1,13 @@
-import { binaryToUuid, ChangePasswordRequest, extractUserFromToken, LoginRequest, RegisterRequest, AuthResponse, uuidToBinary } from "../utils";
+import { binaryToUuid, ChangePasswordRequest, extractUserFromToken, LoginRequest, RegisterRequest, AuthResponse, uuidToBinary, VALIDATION_MESSAGES } from "../utils";
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
-import { changePasswordRepo, checkEmailExistsRepo, checkRoleRepo, checkUserExists, checkUsernameExistsRepo, getPermission, getRoleRepo, getUserDetails, getUserRoleRepo, registerRepo, getUserByEmailRepo, createPasswordResetTokenRepo, getPasswordResetTokenRepo, markTokenAsUsedRepo, resetPasswordRepo } from "./repository";
+import { changePasswordRepo, checkEmailExistsRepo, checkRoleRepo, checkUserExists, checkUsernameExistsRepo, getPermission, getRoleRepo, getSessionUserRepo, getUserDetails, getUserRoleRepo, registerRepo, getUserByEmailRepo, createPasswordResetTokenRepo, getPasswordResetTokenRepo, markTokenAsUsedRepo, resetPasswordRepo } from "./repository";
 import { convertToUser, toUserPermissionResponse } from "../utils/converter";
-import jwt from 'jsonwebtoken';
 import { Prisma, student, user } from "@prisma/client";
 import { checkIfStudentRepo, registerStudentRepo } from "../student/repository";
 import { getOneStudentUsingUserId } from "../student/service";
 import { sendPasswordResetEmail } from "../utils/email";
+import { passwordVersion, signToken } from "./token";
 
 export const registerService = async ( data: RegisterRequest, isStudent: boolean = false ) => {
 
@@ -20,11 +20,9 @@ export const registerService = async ( data: RegisterRequest, isStudent: boolean
 
     const user: Prisma.userUncheckedCreateInput = convertToUser(data, hashedPassword);
     const result: any = await registerRepo(user);
-    console.log("User data has been saved", result);
 
     let studentId = null;
     const student = await checkIfStudentRepo(binaryToUuid(result.id));
-    console.log("Check if user is student", student);
 
     if(student) {
 
@@ -38,22 +36,14 @@ export const registerService = async ( data: RegisterRequest, isStudent: boolean
         
         const student: student = await registerStudentRepo(studentData);
         studentId = binaryToUuid(student.id);
-        console.log("Student data has been saved", student);
     }
 
 
 
-    const token = jwt.sign(
-        { userId: binaryToUuid(result.id), username: result.username },
-        process.env.SECRET_KEY, 
-        { expiresIn: '7D' }
-    );
-    console.log("jwt has been sign");
+    const token = signToken(result);
 
     const permission: any[] = await getPermission( binaryToUuid(user.role_id) );
-    console.log("Get Role Permission", permission);
     const converted: any = toUserPermissionResponse(permission);
-    console.log("Get Role Permission converted", converted);
 
     const userData: AuthResponse =  {
         "user": result.username,
@@ -63,7 +53,6 @@ export const registerService = async ( data: RegisterRequest, isStudent: boolean
         "permissions": converted
     };
 
-    console.log("User data is created", userData)
     return userData
 
 }
@@ -72,19 +61,15 @@ export const loginService = async ( data: LoginRequest ) => {
 
     const user: any = await checkUserExists(data.username);
     if (!user) {
-        throw new Error('User not found');
+        throw new Error(VALIDATION_MESSAGES.LOGIN_FAILED);
     }
     const isPasswordValid = await bcrypt.compare(data.password, user.password);
 
     if (!isPasswordValid) {
-        throw new Error('Invalid password');
+        throw new Error(VALIDATION_MESSAGES.LOGIN_FAILED);
     }  
 
-    const token = jwt.sign(
-        { userId: binaryToUuid(user.id), username: user.username },
-        process.env.SECRET_KEY, 
-        { expiresIn: '7D' }
-    );
+    const token = signToken(user);
 
     let studentId = null;
     const student = await checkIfStudentRepo(binaryToUuid(user.id));
@@ -141,6 +126,10 @@ export const changePasswordService = async ( data: ChangePasswordRequest, authHe
 
     const userDetails = extractUserFromToken(authHeader);
     const userId = userDetails.userId;
+    const user = await getUserDetails( userId );
+    if (!(await bcrypt.compare(data.currentPassword, user.password))) {
+        throw new Error(VALIDATION_MESSAGES.CURRENT_PASSWORD_WRONG);
+    }
     const hashedPassword = await bcrypt.hash(data.password, 10);
 
     await changePasswordRepo( userId, hashedPassword );
@@ -177,12 +166,8 @@ export const forgotPasswordService = async (email: string): Promise<{ message: s
     await createPasswordResetTokenRepo(user.id, resetToken, expiresAt);
 
     // Send email
-    try {
-        await sendPasswordResetEmail(email, resetToken);
-    } catch (error) {
-        console.error('Failed to send password reset email:', error);
-        throw new Error('Failed to send password reset email. Please try again later.');
-    }
+    // Not awaited: a failure or a slow mail server would reveal that the account exists.
+    sendPasswordResetEmail(email, resetToken).catch((error) => console.error('Failed to send password reset email:', error));
 
     return { message: 'If an account with that email exists, a password reset link has been sent.' };
 };
@@ -210,4 +195,11 @@ export const resetPasswordService = async (token: string, newPassword: string): 
 export const validateResetToken = async (token: string): Promise<{ valid: boolean }> => {
     const resetToken = await getPasswordResetTokenRepo(token);
     return { valid: resetToken !== null };
+}
+
+/** False once the account is deleted, or the password has changed since the token was made. */
+export const isSessionValid = async ( token: { userId?: string; pv?: string } ): Promise<boolean> => {
+    const user = await getSessionUserRepo( token.userId );
+    // Tokens made before this check have no `pv`. They run out within 7 days.
+    return !!user && ( !token.pv || token.pv === passwordVersion(user.password) );
 }

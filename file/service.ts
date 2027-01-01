@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { checkIfInvalidFileTypeIdRepo, doesFileExistRepo, fileDeleteRepo, fileUploadRepo, findFileTypeIdRepo, getAllFileOfStudentRepo, getAllFileTypeRepo, getBulkFileOfStudentsRepo, imageUploadRepo } from "./repository"
+import { checkIfInvalidFileTypeIdRepo, doesFileExistRepo, fileDeleteRepo, fileUploadRepo, findFileTypeIdRepo, getAllFileOfStudentRepo, getAllFileTypeRepo, getBulkFileOfStudentsRepo, getFileStudentIdRepo, imageUploadRepo } from "./repository"
 import { binaryToUuid, uuidToBinary } from "../utils";
 import { FileTypeResponse } from '../utils/types';
 import { toFileTypeResponse } from "../utils/converter";
@@ -52,4 +52,10 @@ export const fileDelete = async ( fileId: string ) => {
 
 export const doesFileExist = async (fileId: string): Promise<boolean> => { 
     return doesFileExistRepo(fileId);
+};
+
+/** The student a file belongs to, or null. */
+export const getFileStudentId = async (fileId: string): Promise<string | null> => {
+    const studentId = await getFileStudentIdRepo(fileId);
+    return studentId && binaryToUuid(studentId);
 };

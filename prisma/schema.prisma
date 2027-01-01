@@ -297,6 +297,7 @@ model citymun {
   PermanentStudentAddress student[]              @relation("PermanentStudentAddress")
   CurrentStudentAddress   student[]              @relation("CurrentStudentAddress")
   announcementLocations   announcementLocation[] @relation("announcementLocation")
+  sponsorships            sponsorshipCitymun[]
 
   @@map("citymuns")
 }
@@ -394,6 +395,11 @@ model sponsorship {
   // When false, students who already hold a scholarship (AWARDED in another FINAS
   // sponsorship, or a declared outside scholarship) cannot apply. Set by the coordinator.
   allow_existing_scholarship Boolean @default(true)
+  // Eligibility rules checked before ranking; null = no rule. Income is father + mother + guardian,
+  // in the same period (monthly or yearly) as the student profile.
+  max_family_income Float?
+  min_shs_gwa       Float?
+  max_college_gwa   Float?
   record_status    Boolean  @default(true)
   created_at       DateTime @default(now())
   updated_at       DateTime @updatedAt
@@ -402,6 +408,7 @@ model sponsorship {
 
   requirements           sponsorshipRequirement[]
   schools                sponsorshipSchool[]
+  citymuns               sponsorshipCitymun[]
   sponsorshipApplication sponsorshipApplication[]
   sponsor                user                     @relation(fields: [sponsor_id], references: [id], name: "sponsorship_sponsor")
   coordinator            user                     @relation(fields: [coordinator_id], references: [id], name: "sponsorship_coordinator")
@@ -412,6 +419,8 @@ model sponsorship {
   pairwise               sponsorshipCriteriaPairwise[]
   dtsTracks              dtsTrack[]
   rankingResults         rankingResult[]
+  matchingRuns           matchingRunGrant[]
+  matchingResults        matchingResult[]
 
   @@map("sponsorships")
 }
@@ -443,6 +452,18 @@ model sponsorshipSchool {
 
   @@id([sponsorship_id, school_id])
   @@map("sponsorshipSchools")
+}
+
+// Residency rule: permanent address must be in one of these. No rows = open to all.
+model sponsorshipCitymun {
+  sponsorship_id Bytes @db.Binary(16)
+  citymun_id     Int
+
+  sponsorship sponsorship @relation(fields: [sponsorship_id], references: [id])
+  citymun     citymun     @relation(fields: [citymun_id], references: [id])
+
+  @@id([sponsorship_id, citymun_id])
+  @@map("sponsorshipCitymuns")
 }
 
 model sponsorshipRequirement {
@@ -658,6 +679,9 @@ enum application_status {
   // Post-award Monitoring (grantee lifecycle) Statuses
   DELISTED
   GRADUATED
+
+  // Turned the award down (recorded by the coordinator). Frees the seat.
+  DECLINED
 }
 
 enum EvaluationStatus {
@@ -956,6 +980,7 @@ model rankingResult {
 
   sponsorship sponsorship          @relation(fields: [sponsorship_id], references: [id])
   entries     rankingResultEntry[]
+  exclusions  rankingResultExclusion[]
 
   @@index([sponsorship_id, is_active])
   @@map("ranking_results")
@@ -979,4 +1004,123 @@ model rankingResultEntry {
   @@index([ranking_result_id])
   @@index([student_id])
   @@map("ranking_result_entries")
+}
+
+// Applicants left out of a finalized ranking, with every reason.
+model rankingResultExclusion {
+  id                Bytes   @id @default(dbgenerated("(UUID_TO_BIN(UUID()))")) @db.Binary(16)
+  ranking_result_id Bytes   @db.Binary(16)
+  student_id        Bytes   @db.Binary(16)
+  app_id            String? @db.VarChar(255)
+  student_name      String  @db.VarChar(255)
+  // [{ code, message, actual?, required? }]
+  reasons           Json
+
+  rankingResult rankingResult @relation(fields: [ranking_result_id], references: [id], onDelete: Cascade)
+
+  @@index([ranking_result_id])
+  @@index([student_id])
+  @@map("ranking_result_exclusions")
+}
+
+enum matching_method {
+  PRIORITY_GREEDY
+}
+
+enum matching_run_status {
+  DRAFT
+  CONFIRMED
+  CLOSED
+  DISCARDED
+}
+
+enum matching_outcome {
+  AWARDED
+  WAITLISTED
+  CONFLICT_SKIPPED
+  INELIGIBLE
+  EXCLUDED
+  DECLINED
+}
+
+// One multi-matching run over two or more sponsorships. Awards are made only when it is confirmed.
+model matchingRun {
+  id               Bytes               @id @default(dbgenerated("(UUID_TO_BIN(UUID()))")) @db.Binary(16)
+  name             String              @db.VarChar(255)
+  method           matching_method     @default(PRIORITY_GREEDY)
+  status           matching_run_status @default(DRAFT)
+  academic_year_id Bytes               @db.Binary(16)
+  created_by       Bytes               @db.Binary(16)
+  created_at       DateTime            @default(now())
+  updated_at       DateTime            @updatedAt
+  confirmed_by     Bytes?              @db.Binary(16)
+  confirmed_at     DateTime?
+
+  grants    matchingRunGrant[]
+  results   matchingResult[]
+  overrides matchingOverride[]
+
+  @@index([status])
+  @@map("matching_runs")
+}
+
+model matchingRunGrant {
+  run_id            Bytes   @db.Binary(16)
+  sponsorship_id    Bytes   @db.Binary(16)
+  // The frozen ranking the results were computed from.
+  ranking_result_id Bytes   @db.Binary(16)
+  seats             Int
+  allowance         Decimal
+  // Fund not yet used when the results were computed.
+  budget            Decimal
+
+  run         matchingRun @relation(fields: [run_id], references: [id], onDelete: Cascade)
+  sponsorship sponsorship @relation(fields: [sponsorship_id], references: [id])
+
+  @@id([run_id, sponsorship_id])
+  @@map("matching_run_grants")
+}
+
+// Outcome of one student for one sponsorship in a run.
+model matchingResult {
+  id                Bytes            @id @default(dbgenerated("(UUID_TO_BIN(UUID()))")) @db.Binary(16)
+  run_id            Bytes            @db.Binary(16)
+  sponsorship_id    Bytes            @db.Binary(16)
+  student_id        Bytes            @db.Binary(16)
+  application_id    Bytes?           @db.Binary(16)
+  app_id            String?          @db.VarChar(255)
+  student_name      String           @db.VarChar(255)
+  rank              Int?
+  score             Float?
+  outcome           matching_outcome
+  waitlist_position Int?
+  tie_broken        Boolean          @default(false)
+  // Awarded from the waitlist after someone declined.
+  is_replacement    Boolean          @default(false)
+  // Why INELIGIBLE: [{ code, message, actual?, required? }]
+  reasons           Json?
+  // Staff-only reason of an override or a decline.
+  remarks           String?          @db.Text
+
+  run         matchingRun @relation(fields: [run_id], references: [id], onDelete: Cascade)
+  sponsorship sponsorship @relation(fields: [sponsorship_id], references: [id])
+
+  @@unique([run_id, sponsorship_id, student_id])
+  @@index([student_id])
+  @@map("matching_results")
+}
+
+model matchingOverride {
+  id             Bytes    @id @default(dbgenerated("(UUID_TO_BIN(UUID()))")) @db.Binary(16)
+  run_id         Bytes    @db.Binary(16)
+  sponsorship_id Bytes    @db.Binary(16)
+  student_id     Bytes    @db.Binary(16)
+  reason         String   @db.Text
+  created_by     Bytes    @db.Binary(16)
+  created_at     DateTime @default(now())
+
+  run matchingRun @relation(fields: [run_id], references: [id], onDelete: Cascade)
+
+  @@unique([run_id, sponsorship_id, student_id])
+  @@map("matching_overrides")
 }

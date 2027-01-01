@@ -1,5 +1,5 @@
 import { Prisma, PrismaClient, sponsorship, user } from '@prisma/client';
-import { APPLICATION_STAGE, APPLICATION_STATUS, binaryToUuid, GetAllUsersParams, PartialStudentUser, RecordStatus, UserParameter, uuidToBinary } from '../utils';
+import { binaryToUuid, GetAllUsersParams, PartialStudentUser, RecordStatus, UserParameter, uuidToBinary } from '../utils';
 
 const prisma = new PrismaClient({
   log: ["query"],
@@ -36,7 +36,11 @@ export const getAllUsersRepo = async ( params: UserParameter ) => {
       }
 
 
+      const total = await prisma.user.count({ where: whereCondition });
       const users = await prisma.user.findMany({
+        skip: params.offset,
+        take: params.limit,
+        orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
         select: {
             username: true,
             first_name: true,
@@ -55,7 +59,7 @@ export const getAllUsersRepo = async ( params: UserParameter ) => {
         where: whereCondition
       });
   
-      return users;
+      return { data: users, total };
     } catch (error) {
       console.error('Error fetching users:', error);
       throw new Error('Database error');
@@ -82,7 +86,6 @@ export const partialUpdateUserRepo = async ( userData: PartialStudentUser, userI
       data: userData
     });
 
-    console.log("User partially updated successfully", updateUser);
 
   } catch (error) {
     console.error("Error updating student: ", error);
@@ -111,8 +114,6 @@ export const getOneUserRepo = async (userId: string): Promise<user> => {
 export const updateUserRepo = async ( user: user, userId: string ) => {
   try {
 
-    console.log("User data", user);
-    console.log("User id", userId);
 
     await prisma.user.update({
       where: { id: uuidToBinary(userId) },
@@ -141,38 +142,6 @@ export const deleteUserRepo = async ( userId: string ) => {
     console.error('Error updating user:', error);
   }
 }
-
-export const getSponsorshipLimit = async ( data: string ): Promise<any> => {
-  try {
-    const sponsorshipId = uuidToBinary(data);
-    const sponsorship = await prisma.sponsorship.findUnique({
-      where: { id: sponsorshipId },
-      select: { limit: true },
-    });
-
-    return sponsorship;
-  } catch (error) {
-    console.error('Error updating user:', error);
-  }
-}
-
-
-export const countApplicantsAlreadyApproved = async (
-  data: string
-): Promise<number> => {
-  try {
-    const sponsorshipId = uuidToBinary(data);
-    return await prisma.sponsorshipApplication.count({
-      where: {
-        sponsorship_id: sponsorshipId,
-        application_stage: APPLICATION_STAGE.FINAS_PROPER,
-        application_status: APPLICATION_STATUS.AWARDED,
-      },
-    });
-  } catch (error) {
-    console.error("Error updating user:", error);
-  }
-};
 
 export const checkIfNotSponsorRepo = async ( userId: string ) => {
   try {

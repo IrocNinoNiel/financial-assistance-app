@@ -1,10 +1,14 @@
-import { Router } from "express";
+import { Request, RequestHandler, Response, Router } from "express";
+import fs from "fs/promises";
+import { validate as isUuid } from "uuid";
 import multer from "multer";
 import { ResponseHandler } from "../response";
 import { extractUserFromToken, FileTypeResponse, SUCCESS_MESSAGES, VALIDATION_MESSAGES } from "../utils";
 import path from "path";
 import { fileDelete, fileUpload, findFileTypeId, getAllFileType, imageUpload } from "./service";
 import { validateFileId, validateStudentId } from "../middleware/validation";
+import { contentMatchesType } from "./contentCheck";
+import { ownFileOrStaff, ownStudentOrStaff } from "../middleware/ownership";
 
 
 
@@ -69,55 +73,36 @@ export default () => {
 
     const fileAPI = Router();
 
-    fileAPI.post('/:studentId', validateStudentId, async (req, res) => {
-      upload(req, res, async (err: any) => {
-        if (err) {
-          console.error("File upload error:", err);
-          ResponseHandler.invalidRequest(req, res, { message: err.message });
-          
-        } else if (!req.file) {
-          ResponseHandler.invalidRequest(req, res, { message: "No file uploaded" });
-        } else {
-
-          const authHeader = req.headers.authorization;
-          const userDetails = extractUserFromToken(authHeader);
-          
-          const { studentId } = req.params;
-          const { fileTypeId } = req.body;
-
-          if(!fileTypeId) {
-            ResponseHandler.invalidRequest(req, res, {"errors": [ {"type": "field", "value": fileTypeId, "msg": VALIDATION_MESSAGES.MISSING_FILE_TYPE_ID, "path": "fileTypeId", "location": "body"}]})
-          }
-
-          const exists = await findFileTypeId(fileTypeId);
-          if (!exists) {
-            ResponseHandler.invalidRequest(req, res, {"errors": [ {"type": "field", "value": fileTypeId, "msg": VALIDATION_MESSAGES.INVALID_FILE_TYPE_ID, "path": "fileTypeId", "location": "body"}]})
-          }
-        
-          await fileUpload(studentId, req.file.filename, req.file.mimetype, fileTypeId,  req.file.path, userDetails.userId);
-          ResponseHandler.created(req, res, SUCCESS_MESSAGES.FILE_SAVED);
+    /** Runs an upload, then `save`. The stored file is removed again when anything is refused or fails. */
+    const handleUpload = (parse: RequestHandler, save: (req: Request, res: Response) => Promise<void>): RequestHandler =>
+      (req, res) => parse(req, res, async (err: any) => {
+        try {
+          if (err) throw err;
+          if (!req.file) throw new Error(VALIDATION_MESSAGES.NO_FILE);
+          if (!(await contentMatchesType(req.file.path))) throw new Error(VALIDATION_MESSAGES.FILE_CONTENT_INVALID);
+          await save(req, res);
+        } catch (error) {
+          if (req.file) await fs.rm(req.file.path, { force: true }).catch(() => undefined);
+          console.error("Upload failed:", error.message);
+          ResponseHandler.invalidRequest(req, res, { message: error.message });
         }
       });
-    });
 
-    fileAPI.put('/image', async (req, res) => {
-      uploadImage(req, res, async (err: any) => {
-        if (err) {
-          console.error("Image upload error:", err);
-          ResponseHandler.invalidRequest(req, res, { message: err.message });
-          
-        } else if (!req.file) {
-          ResponseHandler.invalidRequest(req, res, { message: "No image uploaded" });
-        } else {
-          
-          const authHeader = req.headers.authorization;
-          const userDetails = extractUserFromToken(authHeader);
-          
-          await imageUpload(userDetails.userId, req.file.filename);
-          ResponseHandler.created(req, res, SUCCESS_MESSAGES.IMAGE_SAVED);
-        }
-      });
-    });
+    fileAPI.post('/:studentId', validateStudentId, ownStudentOrStaff, handleUpload(upload, async (req, res) => {
+      const { userId } = extractUserFromToken(req.headers.authorization);
+      const { fileTypeId } = req.body;
+      if (!fileTypeId) throw new Error(VALIDATION_MESSAGES.MISSING_FILE_TYPE_ID);
+      if (!isUuid(fileTypeId) || !(await findFileTypeId(fileTypeId))) throw new Error(VALIDATION_MESSAGES.INVALID_FILE_TYPE_ID);
+
+      await fileUpload(String(req.params.studentId), req.file.filename, req.file.mimetype, fileTypeId, req.file.path, userId);
+      ResponseHandler.created(req, res, SUCCESS_MESSAGES.FILE_SAVED);
+    }));
+
+    fileAPI.put('/image', handleUpload(uploadImage, async (req, res) => {
+      const { userId } = extractUserFromToken(req.headers.authorization);
+      await imageUpload(userId, req.file.filename);
+      ResponseHandler.created(req, res, SUCCESS_MESSAGES.IMAGE_SAVED);
+    }));
 
     fileAPI.get('/file-type',async ( req, res) => {
        try {
@@ -128,10 +113,13 @@ export default () => {
         }
     })
 
-    fileAPI.delete('/:fileId', validateFileId, async (req, res) => {
-      const { fileId } = req.params;
-      await fileDelete( fileId );
-      ResponseHandler.deleted(req, res, SUCCESS_MESSAGES.FILE_DELETED);
+    fileAPI.delete('/:fileId', validateFileId, ownFileOrStaff, async (req, res) => {
+      try {
+        await fileDelete( String(req.params.fileId) );
+        ResponseHandler.deleted(req, res, SUCCESS_MESSAGES.FILE_DELETED);
+      } catch (err) {
+        ResponseHandler.invalidRequest(req, res, err.message);
+      }
     })
 
     return fileAPI;

@@ -39,8 +39,8 @@ paths:
       tags: ["Reports"]
       summary: "Available Sponsors report"
       description: >
-        All active sponsorships matching the filters, with slots, awarded grantees (AWARDED +
-        DELISTED + GRADUATED), remaining slots (`max(slots - awarded, 0)`) and availability
+        All active sponsorships matching the filters, with slots, award limit, awarded grantees (AWARDED +
+        DELISTED + GRADUATED), remaining awards (`max(limit - awarded, 0)`) and availability
         (`Available` when remaining > 0, otherwise `Full`). Sorted newest academic year first,
         then name and batch. A sponsor sees only their own sponsorships. `year_levels` is
         accepted but has no effect on this report.
@@ -96,6 +96,7 @@ paths:
                     - { key: semester, label: "Semester", type: text }
                     - { key: duration, label: "Duration", type: text }
                     - { key: slots, label: "Slots", type: number }
+                    - { key: limit, label: "Award Limit", type: number }
                     - { key: awarded, label: "Awarded", type: number }
                     - { key: remaining, label: "Remaining", type: number }
                     - { key: fundAllocation, label: "Fund Allocation", type: money }
@@ -108,7 +109,8 @@ paths:
                       academicYear: "2026-2027"
                       semester: "1st Semester"
                       duration: "2026-08-01 to 2027-05-31"
-                      slots: 10
+                      slots: 25
+                      limit: 10
                       awarded: 4
                       remaining: 6
                       fundAllocation: 500000
@@ -537,6 +539,10 @@ components:
           example: "2026-08-01 to 2027-05-31"
         slots:
           type: integer
+          description: "Cap on applicants in the application list."
+        limit:
+          type: integer
+          description: "Cap on awards; `remaining` is counted from this."
         awarded:
           type: integer
         remaining:

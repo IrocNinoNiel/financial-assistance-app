@@ -31,7 +31,6 @@ const prisma = new PrismaClient({
 export const checkSchoolExistRepo = async ( id: string ): Promise<boolean> => {
    try {
 
-      console.log("School ID", id);
       const whereCondition: any = { record_status: RecordStatus.ACTIVE };
       if (id !== null) whereCondition.id = uuidToBinary(id);
 
@@ -39,7 +38,6 @@ export const checkSchoolExistRepo = async ( id: string ): Promise<boolean> => {
          where: whereCondition,
       });
       
-      console.log("School Data", school);
       return school === null; 
    } catch (error) {
       console.error('Error checkSchoolExistRepo:', error);
@@ -49,7 +47,6 @@ export const checkSchoolExistRepo = async ( id: string ): Promise<boolean> => {
 
 export const checkSchoolNameExistRepo = async (name: string, schoolId: any): Promise<boolean> => {
    try {
-      console.log("School Name:", name, "School ID:", schoolId);
 
       const whereCondition: any = {
          school_name: name, record_status: RecordStatus.ACTIVE
@@ -64,7 +61,6 @@ export const checkSchoolNameExistRepo = async (name: string, schoolId: any): Pro
          where: whereCondition,
       });
 
-      console.log("School Data:", school);
       return school === null; // Returns true if no matching school exists
    } catch (error) {
       console.error('Error in checkSchoolNameExistRepo:', error);
@@ -77,7 +73,6 @@ export const checkSchoolNameExistRepo = async (name: string, schoolId: any): Pro
 export const getOneSchoolRepo = async ( id: string ): Promise<any> => {
    try {
 
-      console.log("School ID", id);
       const whereCondition: any = { record_status: RecordStatus.ACTIVE };
       if (id !== null) whereCondition.id = uuidToBinary(id);
 
@@ -96,7 +91,6 @@ export const getOneSchoolRepo = async ( id: string ): Promise<any> => {
          }
       });
       
-      console.log("School Data", school);
       return school; 
    } catch (error) {
       console.error('Error getRegionsRepo:', error);

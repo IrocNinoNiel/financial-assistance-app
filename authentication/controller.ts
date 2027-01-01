@@ -3,13 +3,14 @@ import ResponseHandler from "../response/response";
 import { ChangePasswordRequest, LoginRequest, RegisterRequest } from "../utils";
 import { changePasswordService, getAuthDetails, loginService, registerService, forgotPasswordService, resetPasswordService, validateResetToken } from "./service";
 import { validateLoginInput, validatePassword, validateRegisterInput, validateStudentRegisterInput, validateUserId } from "../middleware/validation";
-import { authentication } from "../middleware/authentication";
+import { allowRoles, authentication } from "../middleware/authentication";
+import { loginLimit, passwordResetLimit } from "../middleware/rateLimit";
 
 export default () => {
 
     const authAPI = Router();
 
-    authAPI.post('/login', validateLoginInput, async (req, res) => {
+    authAPI.post('/login', loginLimit, validateLoginInput, async (req, res) => {
 
         try {
             const value: LoginRequest = req.body;
@@ -20,7 +21,7 @@ export default () => {
         }
     });
 
-    authAPI.post('/register', authentication, validateRegisterInput, async (req, res) => {
+    authAPI.post('/register', authentication, allowRoles('system admin'), validateRegisterInput, async (req, res) => {
 
         try {
             const value: RegisterRequest = req.body;
@@ -65,10 +66,10 @@ export default () => {
     })
 
     // Password Reset Routes
-    authAPI.post('/forgot-password', async (req, res) => {
+    authAPI.post('/forgot-password', passwordResetLimit, async (req, res) => {
         try {
             const { email } = req.body;
-            if (!email) {
+            if (!email || typeof email !== 'string') {
                 ResponseHandler.invalidRequest(req, res, 'Email is required');
                 return;
             }
@@ -82,11 +83,11 @@ export default () => {
     authAPI.post('/reset-password', async (req, res) => {
         try {
             const { token, password } = req.body;
-            if (!token || !password) {
+            if (typeof token !== 'string' || typeof password !== 'string' || !token || !password) {
                 ResponseHandler.invalidRequest(req, res, 'Token and password are required');
                 return;
             }
-            if (password.length < 6) {
+            if (password.trim().length < 6) {
                 ResponseHandler.invalidRequest(req, res, 'Password must be at least 6 characters');
                 return;
             }

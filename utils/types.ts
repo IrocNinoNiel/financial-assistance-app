@@ -69,6 +69,11 @@ export interface SponsorshipRequest {
   sponsorshipRequirements: string[],
   /** Optional on input; defaults to true (students with a scholarship may apply). */
   allowExistingScholarship?: boolean,
+  /** Eligibility rules. null clears a rule; leaving the field out keeps it on update. */
+  maxFamilyIncome?: number | null,
+  minShsGwa?: number | null,
+  maxCollegeGwa?: number | null,
+  citymunIds?: number[] | null,
 }
 export interface ApplySponsorshipRequest {
   sponsorshipId: string,
@@ -76,6 +81,8 @@ export interface ApplySponsorshipRequest {
 }
 
 export interface UserParameter {
+  limit?: number;
+  offset?: number;
   sponsor: string
 }
 
@@ -110,6 +117,11 @@ export interface SponsorshipResponse {
   /** Badge text: "Application Open" / "Application Closed". */
   applicationStatusLabel: string;
   allowExistingScholarship: boolean;
+  /** Eligibility rules checked before ranking; null or empty = no rule. */
+  maxFamilyIncome: number | null;
+  minShsGwa: number | null;
+  maxCollegeGwa: number | null;
+  citymuns: { id: number; name: string }[];
   /** AHP consistency of the saved pairwise comparisons (detail view only). */
   consistency?: {
     complete: boolean;
@@ -492,6 +504,7 @@ export type Sibling = {
 };
 
 export type ChangePasswordRequest = {
+  currentPassword: string;
   password: string;
   repassword: string;
 }
@@ -596,6 +609,8 @@ export type UploadedAnnouncementFile = {
 export type GetStudentFile = {
   id: string;
   filename: string;
+  /** Opens the document without a sign-in header; see documentUrl. */
+  fileUrl: string;
   path: string;
   mime_type: string;
   filetype: string;
@@ -985,7 +1000,7 @@ export type applicants = {
   sex: string,
   program: string,
   yearLevel: number,
-  municipality: string,
+  municipality: string | null,
   finAssname: string,
   dateOfApp: string
 }

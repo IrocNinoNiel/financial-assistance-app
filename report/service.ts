@@ -521,6 +521,7 @@ const SPONSOR_COLUMNS: ReportColumn[] = [
   { key: "semester", label: "Semester", weight: 0.9 },
   { key: "duration", label: "Duration", weight: 1.6 },
   { key: "slots", label: "Slots", type: "number", weight: 0.6 },
+  { key: "limit", label: "Award Limit", type: "number", weight: 0.7 },
   { key: "awarded", label: "Awarded", type: "number", weight: 0.7 },
   { key: "remaining", label: "Remaining", type: "number", weight: 0.7 },
   { key: "fundAllocation", label: "Fund Allocation", type: "money", weight: 1.1 },
@@ -550,7 +551,8 @@ export const getSponsorsReport = async (
 
   let rows = sponsorships.map((s) => {
     const awarded = awardedById.get(binaryToUuid(s.id)) ?? 0;
-    const remaining = Math.max((s.slot ?? 0) - awarded, 0);
+    // `limit` caps awards; `slot` only caps applicants in the application list.
+    const remaining = Math.max((s.limit ?? 0) - awarded, 0);
     return {
       sponsorshipId: binaryToUuid(s.id),
       name: s.name,
@@ -559,6 +561,7 @@ export const getSponsorsReport = async (
       semester: semesterLabel(s.academicYear?.school_term),
       duration: `${toManilaDateString(s.duration_from) ?? "—"} to ${toManilaDateString(s.duration_to) ?? "—"}`,
       slots: s.slot,
+      limit: s.limit,
       awarded,
       remaining,
       fundAllocation: decimal(s.fund_allocation),

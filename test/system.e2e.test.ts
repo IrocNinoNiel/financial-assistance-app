@@ -58,7 +58,7 @@ beforeAll(async () => {
   const citymun = await prisma.citymun.findFirst({ where: { citymun_code: brg!.citymun_code } });
   const province = await prisma.province.findFirst({ where: { prov_code: brg!.prov_code } });
   const region = await prisma.region.findFirst({ where: { reg_code: brg!.reg_code } });
-  const school = await prisma.school.findFirst();
+  const school = await prisma.school.findFirst({ where: { record_status: true } });
   const fileType = await prisma.fileType.findFirst();
 
   ctx.sponsorId = binaryToUuid(sponsor!.id);
@@ -151,6 +151,7 @@ describe('Auth module', () => {
 
   it('PUT /auth/change-password updates the password', async () => {
     const res = await auth(request(app).put('/api/v1/auth/change-password'), studentToken).send({
+      currentPassword: ctx.studentPassword,
       password: 'secret123',
       repassword: 'secret123',
     });

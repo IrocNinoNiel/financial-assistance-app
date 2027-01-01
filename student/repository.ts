@@ -127,9 +127,10 @@ export const getAllStudentRepo = async ( params: QueryParams ): Promise<any> => 
     }
 
     if (params.search && params.search != "") {
-      whereCondition.first_name = {
-        contains: params.search
-      };
+      // Every word must match some part of the name, so "Juan Cruz" finds Juan Dela Cruz.
+      whereCondition.AND = params.search.split(/\s+/).map((word) => ({
+        OR: ['first_name', 'middle_name', 'last_name'].map((column) => ({ [column]: { contains: word } })),
+      }));
     }
 
     const users = await prisma.student.findMany({
@@ -256,10 +257,6 @@ export const checkIfStudentRepo = async (userId: string): Promise<boolean> => {
       return false;
     }
 
-    console.log("user", userId, {
-      id: binaryToUuid(user.role.id),
-      role_name: user.role.name,
-    });
 
     return (
       user.role.name.toLowerCase() === "student" ||
@@ -309,3 +306,9 @@ export const deleteStudentRepo = async ( studentId: string ) => {
     console.error('Error updating user:', error);
   }
 }
+
+export const isOwnStudentRepo = async (studentId: string, userId: string): Promise<boolean> =>
+  !!(await prisma.student.findFirst({
+    where: { id: uuidToBinary(studentId), user_id: uuidToBinary(userId) },
+    select: { id: true },
+  }));

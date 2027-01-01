@@ -4,6 +4,7 @@ import { User } from "../authentication/model";
 import { AcademicYearRequest, AcademicYearResponse, AddressResponse, AnnouncementData, AnnouncementDataMinimal, AnnouncementPayloadString, applicants, ApplySponsorshipRequest, ApplySponsorshipResponse, Criteria, CriteriaPairwiseConverted, criterionCategoryResponse, CriterionCategoryWithCriterion, CustomInput, CustomInputResponse, DashboardStats, FileTypeResponse, FlattenedAnnouncementData, FlattenedAnnouncementDataMinimal, GetStudentFile, Pairwise, PairwiseMatrixEntry, PartialStudentUser, PublicSponsorshipResponse, QualifiedApplicants, QualifiedApplicantsConverted, RecordStatus, RegisterRequest, RequiredColumns, RoleResponse, ScheduleModified, ScheduleRequest, ScheduleResponse, SchoolPayload, SiblingRequest, SponsorshipApplicantsWithDetails, SponsorshipCriteriaPairwise, SponsorshipCriterionModel, SponsorshipRequest, SponsorshipResponse, StudentListResponse, StudentRequest, ToSponsorshipCriteriResponse, UpdateStudentStatus, UploadedAnnouncementFile, UserDetailsResponse, UserListResponse, UserResponse } from './types';
 import { binaryToUuid, uuidToBinary } from "./utils";
 import { APPLICATION_STAGE, APPLICATION_STATUS, SPONSORSHIP_APPLICATION_LABEL } from './constant';
+import { documentUrl } from "../file/signedLink";
 
 /**
  * Coerce a request value to an integer for Prisma Int columns.
@@ -343,7 +344,6 @@ export function toRolesResponse(data: any[]): RoleResponse[] {
 }
 
 export function toSchoolResponse(data: any): any {
-  console.log("Data here", data);
   return {
     id: binaryToUuid(data.id),
     name: data.school_name,
@@ -406,6 +406,9 @@ export function toSponsorshipModel( payload: SponsorshipRequest, userId:string):
     allowance_per_student: payload.allowancePerStudent,
     status: sponsorship_status.OPEN,
     allow_existing_scholarship: payload.allowExistingScholarship ?? true,
+    max_family_income: payload.maxFamilyIncome,
+    min_shs_gwa: payload.minShsGwa,
+    max_college_gwa: payload.maxCollegeGwa,
     updated_at:  new Date,
     created_by: uuidToBinary(userId),
     updated_by: uuidToBinary(userId),
@@ -449,6 +452,7 @@ export function toApplyScholarshipResponse( payload: any, studentFiles: any[] = 
   if(studentFiles.length > 0) {
     data.studentFiles = (studentFiles ?? []).map(item => ({
       fileName: item.file_name,
+      fileUrl: documentUrl(item.file_name),
       fileType: item.fileType?.name ?? ""
     }));
   }
@@ -460,6 +464,7 @@ export const toStudentFileResponse = ( data: any ): GetStudentFile => {
   return {
     id: binaryToUuid(data.id),
     filename: data.file_name,
+    fileUrl: documentUrl(data.file_name),
     mime_type: data.mime_type,
     path: data.path,
     filetype: data.fileType.name
@@ -522,6 +527,10 @@ export function toSponsorshipResponse( payload: any, pairwise: any[] = [], appli
     applicationOpen,
     applicationStatusLabel: applicationLabel(applicationOpen),
     allowExistingScholarship: payload.allow_existing_scholarship ?? true,
+    maxFamilyIncome: payload.max_family_income ?? null,
+    minShsGwa: payload.min_shs_gwa ?? null,
+    maxCollegeGwa: payload.max_college_gwa ?? null,
+    citymuns: (payload.citymuns ?? []).map((c: any) => ({ id: c.citymun_id, name: c.citymun?.citymun_desc ?? '' })),
     studentCount: payload._count?.sponsorshipApplication ?? 0,
     sponsorshipSchool: (payload.schools ?? []).map(item => ({
       schoolId: binaryToUuid(item.school_id),
@@ -874,7 +883,7 @@ export const toConvertedApplicants = ( payload: SponsorshipApplicantsWithDetails
     sex: payload.student.sex,
     program: payload.student.college_program_name,
     yearLevel: payload.student.college_year_level,
-    municipality: payload.student.permanent_citynum.citymun_desc,
+    municipality: payload.student.permanent_citynum?.citymun_desc ?? null,
     finAssname: payload.sponsorship.name,
     dateOfApp: payload.application_date.toISOString(),
   }

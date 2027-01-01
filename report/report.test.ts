@@ -39,7 +39,9 @@ const sponsorship = (overrides: any = {}) => ({
   name: 'Tulong Dunong',
   batch_number: 2,
   sponsor_id: bin(sponsorId),
-  slot: 10,
+  // Differs from `limit` on purpose: seats left are counted from the award limit.
+  slot: 25,
+  limit: 10,
   fund_allocation: { toString: () => '500000.00' },
   allowance_per_student: { toString: () => '7500.00' },
   duration_from: new Date('2026-08-01T00:00:00+08:00'),
@@ -411,7 +413,7 @@ describe('GET /api/v1/reports/sponsors', () => {
   beforeEach(() => {
     __mockPrisma.sponsorship.findMany.mockResolvedValue([
       sponsorship(),
-      sponsorship({ id: bin(otherSponsorshipId), name: 'Iskolar ng Bayan', batch_number: 1, slot: 3 }),
+      sponsorship({ id: bin(otherSponsorshipId), name: 'Iskolar ng Bayan', batch_number: 1, slot: 25, limit: 3 }),
     ]);
     __mockPrisma.sponsorshipApplication.groupBy.mockResolvedValue([
       { sponsorship_id: bin(ownSponsorshipId), _count: { _all: 4 } },
@@ -427,7 +429,8 @@ describe('GET /api/v1/reports/sponsors', () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({
       name: 'Iskolar ng Bayan',
-      slots: 3,
+      slots: 25,
+      limit: 3,
       awarded: 3,
       remaining: 0,
       availability: 'Full',
@@ -438,7 +441,8 @@ describe('GET /api/v1/reports/sponsors', () => {
       academicYear: '2026-2027',
       semester: '1st Semester',
       duration: '2026-08-01 to 2027-05-31',
-      slots: 10,
+      slots: 25,
+      limit: 10,
       awarded: 4,
       remaining: 6,
       fundAllocation: 500000,

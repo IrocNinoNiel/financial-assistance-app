@@ -10,7 +10,9 @@ import {
   sponsorshipSchool,
   sponsorship_status,
 } from "@prisma/client";
-import { APPLICATION_STAGE, APPLICATION_STATUS, binaryToUuid, CriterionCategoryWithCriterion, GetAllApplicantsByStageResult, GetAllSponsorshipType, PairwiseMatrixEntry, QualifiedApplicants, QueryParams, RecordStatus, SponsorshipApplicantsWithDetails, SponsorshipCriteriaPairwise, SponsorshipCriterionModel, UpdateStudentStatus, UpdateStudentStatusRequest, uuidToBinary } from "../utils";
+import { awardPrefix } from "./award";
+import { APPLICATION_STAGE, APPLICATION_STATUS, binaryToUuid, combinedFamilyIncome, CriterionCategoryWithCriterion, GetAllApplicantsByStageResult, GetAllSponsorshipType, GRANTEE_STATUSES, PairwiseMatrixEntry, QualifiedApplicants, QueryParams, RecordStatus, SponsorshipApplicantsWithDetails, SponsorshipCriteriaPairwise, SponsorshipCriterionModel, UpdateStudentStatus, UpdateStudentStatusRequest, uuidToBinary } from "../utils";
+import { RuleFailure, RuleStudent, SponsorshipRules } from "./eligibility";
 
 export const createSponsorshipRepo = async (
   data: Prisma.sponsorshipUncheckedCreateInput,
@@ -56,12 +58,9 @@ export const applyToSponsorshipRepo = async (
   data: Prisma.sponsorshipApplicationUncheckedCreateInput,
   prisma: any
 ): Promise<any> => {
-  await prisma.sponsorshipApplication.create({ data });
+  const { id } = await prisma.sponsorshipApplication.create({ data, select: { id: true } });
   return prisma.sponsorshipApplication.findFirst({
-    where: {
-      sponsorship_id: data.sponsorship_id,
-      student_id: data.student_id,
-    },
+    where: { id },
     include: {
       student: {
         select: { first_name: true, middle_name: true, last_name: true },
@@ -135,13 +134,17 @@ export const getAllStudentSponsorshipRepo = async (
   return { data, total };
 };
 
+/** The user's own application to the sponsorship, or null. */
 export const getOneStudentSponsorshipRepo = async (
   sponsorshipId: string,
+  userId: string,
   prisma: any
 ): Promise<any> => {
   return prisma.sponsorshipApplication.findFirst({
     where: {
-      sponsorship_id: uuidToBinary(sponsorshipId), // Ensure uuidToBinary returns correct binary format
+      sponsorship_id: uuidToBinary(sponsorshipId),
+      student: { user_id: uuidToBinary(userId) },
+      record_status: RecordStatus.ACTIVE,
     },
     include: {
       student: {
@@ -335,17 +338,20 @@ export const getAllPublicSponsorshipRepo = async (
   return { data, total };
 };
 
-export const getSponsorshipBatchNumber = async(
-  id: string,
-  prisma: any
-) => {
-  return await prisma.sponsorship.findUnique({
-    where: { id: uuidToBinary(id) },
-    select: {
-      batch_number: true
-    }
-  });
-}
+/**
+ * Locks the sponsorship row until the surrounding transaction ends and returns what awarding needs.
+ * Must be the transaction's FIRST query: MySQL fixes what later plain reads can see at the first one,
+ * so reading earlier would miss awards committed while waiting for the lock.
+ */
+export const lockSponsorshipForAwardRepo = async (
+  sponsorshipId: string,
+  tx: any
+): Promise<{ limit: number; batch_number: number } | null> => {
+  // Locks every sponsorship, always in the same order: award numbers are shared by all sponsorships
+  // with the same batch number, and a fixed order cannot deadlock.
+  const rows: any[] = await tx.$queryRaw`SELECT id, \`limit\`, batch_number FROM sponsorships ORDER BY id FOR UPDATE`;
+  return rows.find((r) => binaryToUuid(r.id) === sponsorshipId.toLowerCase()) ?? null;
+};
 
 export const getOneSponsorshipRepo = async (
   id: string,
@@ -364,6 +370,7 @@ export const getOneSponsorshipRepo = async (
       coordinator: {
         select: { id: true, first_name: true, middle_name: true, last_name: true }
       },
+      citymuns: { include: { citymun: { select: { citymun_desc: true } } } },
       schools: {
         include: {
           school: { select: { id: true, school_name: true } }
@@ -440,7 +447,7 @@ export const findAppId = async ( prisma: any, studentId: string, sponsorshipId: 
       student_id: uuidToBinary(studentId),
       sponsorship_id: uuidToBinary(sponsorshipId)
     },
-    select: { id: true } // Get only the primary key
+    select: { id: true, application_status: true, award_number: true }
   });
   
   if (!app) {
@@ -450,16 +457,26 @@ export const findAppId = async ( prisma: any, studentId: string, sponsorshipId: 
   return app;
 }
 
-export const countNumberOfGrantee = async ( prisma: any, sponsorshipId: string ) => {
-  const app = await prisma.sponsorshipApplication.count({
+/** Seats used: everyone ever awarded (AWARDED, DELISTED, GRADUATED), as in the sponsors report. */
+export const countGranteesRepo = async (prisma: any, sponsorshipId: string): Promise<number> => {
+  return await prisma.sponsorshipApplication.count({
     where: {
       sponsorship_id: uuidToBinary(sponsorshipId),
-      application_stage: APPLICATION_STAGE.FINAS_PROPER
+      application_status: { in: GRANTEE_STATUSES },
+      record_status: RecordStatus.ACTIVE,
     },
   });
+};
 
-  return app;
-}
+/** Every award number ever issued for the sponsorship. */
+/** Numbers already issued for a batch. Sponsorships that share a batch number share its sequence. */
+export const getAwardNumbersRepo = async (prisma: any, batchNumber: number): Promise<string[]> => {
+  const rows: { award_number: string }[] = await prisma.sponsorshipApplication.findMany({
+    where: { award_number: { startsWith: awardPrefix(batchNumber) } },
+    select: { award_number: true },
+  });
+  return rows.map((r) => r.award_number);
+};
 
 export const cancelStudentApplicationRepo = async (
   studentId: string,
@@ -504,15 +521,23 @@ export const checkIfSponsorshipExistRepo = async (
   return data !== null;
 };
 
-export const generateAppIdRepo = async ( sponsorshipId: string, prisma: any ): Promise<number> => {
-  const count = await prisma.sponsorshipApplication.count({
-    where: {
-      sponsorship_id: uuidToBinary(sponsorshipId)
-    },
-  }); 
-
-  return count;
+/** The highest application number this sponsorship issued in `year`, cancelled ones included, or null. */
+export const getLastAppIdRepo = async ( sponsorshipId: string, year: number, prisma: any ): Promise<string | null> => {
+  const last = await prisma.sponsorshipApplication.findFirst({
+    where: { sponsorship_id: uuidToBinary(sponsorshipId), app_id: { startsWith: `${year}-` } },
+    orderBy: { app_id: "desc" },
+    select: { app_id: true },
+  });
+  return last?.app_id ?? null;
 }
+
+/** Locks one sponsorship until the transaction ends. Must be the transaction's first query. */
+export const lockSponsorshipRepo = async (sponsorshipId: string, tx: any): Promise<void> => {
+  await tx.$queryRaw`SELECT id FROM sponsorships WHERE id = ${uuidToBinary(sponsorshipId)} FOR UPDATE`;
+};
+
+export const getCoordinatorIdRepo = async (sponsorshipId: string, prisma: any): Promise<Uint8Array | null> =>
+  (await prisma.sponsorship.findUnique({ where: { id: uuidToBinary(sponsorshipId) }, select: { coordinator_id: true } }))?.coordinator_id ?? null;
 
 export const checkSponsorshipIdRepo = async (
   sponsorshipId: string,
@@ -909,45 +934,38 @@ export const getRequiredColumn = async (
 }
 
 
-export const getColumnData = async (
-  tableName: string,
-  columnName: string,
-  studentId: string,
+/** The student's value, or null when it is not filled in. */
+/** The given student columns for each student, by student ID. */
+export const getStudentColumnsRepo = async (
+  studentIds: string[],
+  columns: string[],
   prisma: PrismaClient
-): Promise<number> => {
-  const tableClient = (prisma as any)[tableName] as {
-    findUnique: (opts: any) => Promise<Record<string, any> | null>;
-  };
-
-  const record = await tableClient.findUnique({
-    where: { id: uuidToBinary(studentId) },  
-    select: { [columnName]: true },
+): Promise<Map<string, Record<string, any>>> => {
+  if (columns.length === 0) return new Map();
+  const rows: any[] = await prisma.student.findMany({
+    where: { id: { in: studentIds.map(uuidToBinary) } },
+    select: { id: true, ...Object.fromEntries(columns.map((c) => [c, true])) },
   });
-
-  if (!record) return 0;
-  return record[columnName]
+  return new Map(rows.map((r) => [binaryToUuid(r.id), r]));
 }
 
-export const getCriterionCustomInputValue = async ( 
-  criterionId: string, 
-  studentId: string, 
-  prisma: PrismaClient): Promise<number> => {
-  
-    const result = await prisma.customInputCriterion.findFirst({
-      where: {
-        sponsorship_criterion_id: uuidToBinary(criterionId),
-        student_id: uuidToBinary(studentId)
-      },
-      select: {
-        value: true
-      }
-    })
-    return result?.value != null ? Number(result.value) : 0;
+/** The score entered for each student on a criterion, by student ID. Students without one are left out. */
+export const getCustomInputValuesRepo = async (
+  criterionId: string,
+  studentIds: string[],
+  prisma: PrismaClient
+): Promise<Map<string, number>> => {
+  const rows = await prisma.customInputCriterion.findMany({
+    where: { sponsorship_criterion_id: uuidToBinary(criterionId), student_id: { in: studentIds.map(uuidToBinary) } },
+    select: { student_id: true, value: true },
+  });
+  return new Map(rows.filter((r) => r.value != null).map((r) => [binaryToUuid(r.student_id), Number(r.value)]));
 }
 
 export const getAllApplicantsByStageRepo = async (
   params: QueryParams,
-  prisma: PrismaClient
+  prisma: PrismaClient,
+  coordinatorId?: string
 ): Promise<GetAllApplicantsByStageResult> => {
 
   const whereCondition: any = {
@@ -963,11 +981,10 @@ export const getAllApplicantsByStageRepo = async (
     whereCondition.sponsorship_id = uuidToBinary(params.sponsorshipId);
   }
 
-  if (params.search && params.search !== '') {
-    whereCondition.sponsorship = {
-      name: { contains: params.search }
-    };
-  }
+  whereCondition.sponsorship = {
+    ...(params.search ? { name: { contains: params.search } } : {}),
+    ...(coordinatorId ? { coordinator_id: uuidToBinary(coordinatorId) } : {}),
+  };
 
   const orderBy: any = {};
   if (params.sort) {
@@ -1097,6 +1114,58 @@ export const getEligibilityStudentRepo = async (studentId: string, prisma: any) 
   return { student, applications };
 };
 
+/** Replaces the sponsorship's residency rule. */
+export const replaceSponsorshipCitymunsRepo = async (sponsorshipId: string, citymunIds: number[], prisma: Prisma.TransactionClient): Promise<void> => {
+  const sponsorship_id = uuidToBinary(sponsorshipId);
+  await prisma.sponsorshipCitymun.deleteMany({ where: { sponsorship_id } });
+  if (citymunIds.length > 0) {
+    await prisma.sponsorshipCitymun.createMany({ data: citymunIds.map((citymun_id) => ({ sponsorship_id, citymun_id })) });
+  }
+};
+
+const RULES_SELECT = {
+  id: true, max_family_income: true, min_shs_gwa: true, max_college_gwa: true,
+  citymuns: { select: { citymun_id: true, citymun: { select: { citymun_desc: true } } } },
+  requirements: { select: { file_type_id: true, fileType: { select: { name: true } } } },
+};
+
+/** Eligibility rules of each sponsorship, by sponsorship id. */
+export const getSponsorshipRulesRepo = async (sponsorshipIds: string[], prisma: Prisma.TransactionClient): Promise<Map<string, SponsorshipRules>> => {
+  const rows: any[] = await prisma.sponsorship.findMany({ where: { id: { in: sponsorshipIds.map(uuidToBinary) } }, select: RULES_SELECT });
+  return new Map(rows.map((r) => [binaryToUuid(r.id), {
+    maxFamilyIncome: r.max_family_income ?? null,
+    minShsGwa: r.min_shs_gwa ?? null,
+    maxCollegeGwa: r.max_college_gwa ?? null,
+    citymuns: (r.citymuns ?? []).map((c: any) => ({ id: c.citymun_id, name: c.citymun?.citymun_desc ?? "" })),
+    requiredFiles: (r.requirements ?? []).map((q: any) => ({ id: binaryToUuid(q.file_type_id), name: q.fileType?.name ?? "" })),
+  }]));
+};
+
+/** What the eligibility rules need to know about each student, by student id. */
+export const getRuleStudentsRepo = async (studentIds: string[], prisma: Prisma.TransactionClient): Promise<Map<string, RuleStudent>> => {
+  const rows: any[] = await prisma.student.findMany({
+    where: { id: { in: studentIds.map(uuidToBinary) } },
+    select: {
+      id: true, father_income: true, mother_income: true, guardian_income: true, shs_gwa: true, college_gwa: true,
+      permanent_citymun_id: true, files: { where: { record_status: true }, select: { file_type_id: true } },
+    },
+  });
+  return new Map(rows.map((s) => [binaryToUuid(s.id), {
+    familyIncome: combinedFamilyIncome(s),
+    shsGwa: s.shs_gwa ?? null,
+    collegeGwa: s.college_gwa ?? null,
+    permanentCitymunId: s.permanent_citymun_id ?? null,
+    fileTypeIds: (s.files ?? []).map((f: any) => binaryToUuid(f.file_type_id)),
+  }]));
+};
+
+export const getOpenSponsorshipSummariesRepo = (ids: Uint8Array<ArrayBuffer>[], prisma: Prisma.TransactionClient): Promise<any[]> =>
+  prisma.sponsorship.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, name: true, batch_number: true, allow_existing_scholarship: true, schools: { select: { school_id: true } } },
+    orderBy: { name: "asc" },
+  });
+
 export const getEligibilitySponsorshipRepo = async (sponsorshipId: string, prisma: any) => {
   return await prisma.sponsorship.findFirst({
     where: { id: uuidToBinary(sponsorshipId), record_status: RecordStatus.ACTIVE },
@@ -1106,17 +1175,18 @@ export const getEligibilitySponsorshipRepo = async (sponsorshipId: string, prism
 
 /** Saves a ranking snapshot and makes it the sponsorship's only active one. Run inside a transaction. */
 export const createRankingResultRepo = async (
-  prisma: any,
+  prisma: Prisma.TransactionClient,
   data: {
     sponsorshipId: string;
-    criteria: unknown;
+    criteria: Prisma.InputJsonValue;
     consistencyRatio: number;
     lambdaMax: number;
     finalizedBy: string;
     entries: {
       studentId: string; appId: string | null; studentName: string; rank: number;
-      score: number; sPlus: number; sMinus: number; breakdown: unknown;
+      score: number; sPlus: number; sMinus: number; breakdown: Prisma.InputJsonValue;
     }[];
+    excluded: { studentId: string; appId: string | null; name: string; reasons: RuleFailure[] }[];
   }
 ) => {
   await prisma.rankingResult.updateMany({
@@ -1142,15 +1212,20 @@ export const createRankingResultRepo = async (
           breakdown: e.breakdown,
         })),
       },
+      exclusions: {
+        create: data.excluded.map((e) => ({
+          student_id: uuidToBinary(e.studentId), app_id: e.appId, student_name: e.name, reasons: e.reasons,
+        })),
+      },
     },
-    include: { entries: { orderBy: { rank: "asc" } } },
+    include: { entries: { orderBy: { rank: "asc" } }, exclusions: true },
   });
 };
 
-export const getActiveRankingResultRepo = async (sponsorshipId: string, prisma: any) => {
+export const getActiveRankingResultRepo = async (sponsorshipId: string, prisma: Prisma.TransactionClient) => {
   return await prisma.rankingResult.findFirst({
     where: { sponsorship_id: uuidToBinary(sponsorshipId), is_active: true },
-    include: { entries: { orderBy: { rank: "asc" } } },
+    include: { entries: { orderBy: { rank: "asc" } }, exclusions: true },
   });
 };
 

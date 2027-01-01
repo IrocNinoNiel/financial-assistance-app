@@ -1,6 +1,6 @@
 import { academicYear, Prisma } from "@prisma/client";
-import { AcademicYearRequest, AcademicYearResponse, extractUserFromToken } from "../utils";
-import { checkAcademicYearIdRepo, checkExistingAcademicYearRepo, createAcadYearRepo, deleteOneAcadYearRepo, getAllAcadYearRepo, getOneAcadYearRepo, updateAcadYearRepo } from "./repository";
+import { AcademicYearRequest, AcademicYearResponse, extractUserFromToken, VALIDATION_MESSAGES } from "../utils";
+import { checkAcademicYearIdRepo, checkExistingAcademicYearRepo, createAcadYearRepo, deleteOneAcadYearRepo, getAllAcadYearRepo, getOneAcadYearRepo, isAcademicYearInUseRepo, updateAcadYearRepo } from "./repository";
 import { toAcadyearModel, toAcadyearResponse } from "../utils/converter";
 
 export const createAcadYear = async ( payload: AcademicYearRequest, authHeader: any ) => {
@@ -41,5 +41,8 @@ export const checkAcademicYearId = async ( academicYearId: string ): Promise<boo
 }
 
 export const deleteOneAcadYear = async ( academicYearId: string ): Promise<void> => {
+    if (await isAcademicYearInUseRepo( academicYearId )) {
+        throw new Error(VALIDATION_MESSAGES.ACADEMIC_YEAR_IN_USE);
+    }
     await deleteOneAcadYearRepo( academicYearId );
 }

@@ -93,3 +93,9 @@ export const parseManilaDate = (value: unknown): Date | null => {
   if (isNaN(date.getTime()) || toManilaDateString(date) !== value) return null;
   return date;
 };
+
+/** Father + mother + guardian income of a student row; null when none is filled in. */
+export const combinedFamilyIncome = (s: any): number | null => {
+  const incomes = [s?.father_income, s?.mother_income, s?.guardian_income].filter((v) => v !== null && v !== undefined).map(Number);
+  return incomes.length ? incomes.reduce((a, b) => a + b, 0) : null;
+};
