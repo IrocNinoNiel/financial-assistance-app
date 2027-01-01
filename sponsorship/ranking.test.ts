@@ -225,6 +225,18 @@ describe('computeRanking', () => {
     expect(ranking.results.map((r) => [r.appId, r.rank])).toEqual([['APP-1', 1], ['APP-2', 2]]);
     expect(ranking.results[0].breakdown!.income.raw).toBe(8000);
   });
+
+  it('leaves out a missing middle name instead of showing "null"', async () => {
+    __mockPrisma.sponsorshipCriteriaPairwise.findMany.mockResolvedValue([pairwiseRow(essay, gwa, 1)]);
+    const named = (row: ReturnType<typeof applicantRow>, middle_name: string | null) => ({ ...row, student: { ...row.student, middle_name } });
+    __mockPrisma.sponsorshipApplication.findMany.mockResolvedValue([
+      named(applicantRow(STUDENT_1, 'APP-1', 'Ana'), null), named(applicantRow(STUDENT_2, 'APP-2', 'Ben'), 'Cruz'),
+    ]);
+
+    const ranking = await computeRanking(SPONSORSHIP_ID);
+
+    expect(ranking.results.map((r) => r.name).sort()).toEqual(['Ana Test', 'Ben Cruz Test']);
+  });
 });
 
 describe('applicants with missing values', () => {
