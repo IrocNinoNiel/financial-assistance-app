@@ -1,5 +1,5 @@
 import { user } from "@prisma/client";
-import { binaryToUuid, UpdateUserRequest, UserDetailsResponse, UserParameter, UserResponse, uuidToBinary } from "../utils";
+import { binaryToUuid, extractUserFromToken, UpdateUserRequest, UserDetailsResponse, UserParameter, UserResponse, uuidToBinary, VALIDATION_MESSAGES } from "../utils";
 import { toUserResponse } from "../utils/converter";
 import { checkIfNotSponsorRepo, deleteUserRepo, doesUserExistRepo, getAllUsersRepo, getOneUserRepo, isAdminRepo, updateUserRepo } from "./repository"
 import { checkIfStudentRepo, deleteStudentRepo, getOneStudentUsingUserIdRepo, partialUpdateStudentRepo, updateStudentRepo } from "../student/repository";
@@ -17,9 +17,9 @@ export const getPermission = async (userId: string) : Promise<boolean> => {
 
 export const getAllUsers = async ( params: UserParameter ) => { 
 
-    const data: any = await getAllUsersRepo( params );
+    const { data, total }: { data: any[]; total: number } = await getAllUsersRepo( params );
     const converted = data.map( user => toUserResponse(user));
-    return { count: converted.length, users: converted};
+    return { count: converted.length, total, users: converted};
 }
 
 export const doesUserExist = async ( userId: string ) : Promise<boolean> => {
@@ -32,7 +32,10 @@ export const getOneUser = async ( userId: string, baseUrl?: string ) : Promise<U
     return toUserResponse( data, baseUrl );
 }
 
-export const updateUserService = async ( data: UpdateUserRequest, userId: string ) : Promise<any> => {
+const isSameUser = (authHeader: string, userId: string): boolean =>
+    extractUserFromToken(authHeader).userId.toLowerCase() === userId.toLowerCase();
+
+export const updateUserService = async ( data: UpdateUserRequest, userId: string, authHeader: string ) : Promise<any> => {
     
     // get user details
     const user: user = await getOneUserRepo( userId);
@@ -43,13 +46,15 @@ export const updateUserService = async ( data: UpdateUserRequest, userId: string
     user.middle_name = data.middleName;
     user.mobile_number = data.mobileNumber;
     user.username = data.username;
-    user.role_id = uuidToBinary( data.roleId);
+    // Nobody changes their own role, so only an admin editing someone else gets here.
+    if (!isSameUser(authHeader, userId)) {
+        user.role_id = uuidToBinary( data.roleId);
+    }
 
     await updateUserRepo( user, userId);
 
     // check if student
     const checkStudent = await checkIfStudentRepo(userId);
-    console.log("Check if user is student", checkStudent);
 
     if(checkStudent) {
         const student = await getOneStudentUsingUserId(userId);
@@ -68,13 +73,15 @@ export const updateUserService = async ( data: UpdateUserRequest, userId: string
     return toUserResponse(user);
 }
 
-export const deleteUserService = async ( userId: string) => {
+export const deleteUserService = async ( userId: string, authHeader: string) => {
+    if (isSameUser(authHeader, userId)) {
+        throw new Error(VALIDATION_MESSAGES.CANNOT_DELETE_SELF);
+    }
 
     const student = await checkIfStudentRepo(userId);
     await deleteUserRepo(userId);
     if(student) {
         const studentDetails: any = await getOneStudentUsingUserId(userId);
-        console.log("deleting student", studentDetails);
 
         // another if to ensure that it is a student not a admin
         if( studentDetails ) {

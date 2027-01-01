@@ -3,6 +3,8 @@ import { ResponseHandler } from "../response";
 import { ACADEMIC_STRANDS, AWARD_HONORS, getQueryParams, GetStudentFile, QueryParams, StudentRequest } from "../utils";
 import { getAllStudent, getOneStudent, getStudentFiles, updateStudentService } from "./service";
 import { validateStudentRegistration, validateUpdateStudent, validateGetOneStudent, validateStudentId, validateQueryParams } from "../middleware/validation";
+import { allowRoles } from "../middleware/authentication";
+import { ownStudentOrStaff } from "../middleware/ownership";
 
 
 export default () => {
@@ -22,7 +24,7 @@ export default () => {
         }
     });
 
-    studentAPI.put('/:studentId', validateUpdateStudent, async (req, res) => {
+    studentAPI.put('/:studentId', validateUpdateStudent, ownStudentOrStaff, async (req, res) => {
 
         try {
             
@@ -46,7 +48,7 @@ export default () => {
         ResponseHandler.ok(req, res, AWARD_HONORS);
     });
 
-    studentAPI.get('/:studentId', validateStudentId, async (req, res) => {
+    studentAPI.get('/:studentId', validateStudentId, ownStudentOrStaff, async (req, res) => {
         try {
 
             const { studentId } = req.params;
@@ -58,7 +60,7 @@ export default () => {
         }
     })
 
-    studentAPI.get('/files/:studentId', validateStudentId, async (req, res) => { 
+    studentAPI.get('/files/:studentId', validateStudentId, ownStudentOrStaff, async (req, res) => { 
         try {
 
             const { studentId } = req.params;
@@ -70,7 +72,7 @@ export default () => {
         }
     })
 
-    studentAPI.get('/', validateQueryParams, async (req, res) => { 
+    studentAPI.get('/', allowRoles('system admin', 'financial assistance coordinator'), validateQueryParams, async (req, res) => { 
         try {
 
             const params: QueryParams = getQueryParams(req);

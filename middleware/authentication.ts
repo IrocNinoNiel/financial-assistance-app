@@ -4,7 +4,7 @@ import { AuthPayload, ERROR_MESSAGES, extractUserFromToken } from "../utils";
 import jwt from 'jsonwebtoken';
 import { getPermission, isAdmin } from "../user/service";
 import { checkStudent } from "../student/service";
-import { getUserRole } from "../authentication/service";
+import { getUserRole, isSessionValid } from "../authentication/service";
 
 export async function authentication(req: Request, res: Response, next:NextFunction ) {
 
@@ -59,18 +59,11 @@ async function auth(req: Request, res: Response ) {
     try {
         const authHeader = req.headers.authorization; 
         const token = authHeader.split(' ')[1];
-        jwt.verify(token, process.env.SECRET_KEY);
-
         const decoded = jwt.verify(token, process.env.SECRET_KEY!) as jwt.JwtPayload;
 
         if (!decoded.exp) return null;
 
-        const currentTime = Math.floor(Date.now() / 1000); 
-        const timeLeftInSeconds = decoded.exp - currentTime;
-        const timeLeftInHours = timeLeftInSeconds / 3600;
-        console.log(`Token expires in ~${timeLeftInHours.toFixed(2)} hours`);
-
-        return token;
+        return (await isSessionValid(decoded)) ? token : null;
     } catch (err) {
         return null;
     }

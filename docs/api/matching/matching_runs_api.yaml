@@ -1,0 +1,436 @@
+openapi: 3.0.3
+info:
+  title: "Matching Runs API"
+  version: "1.0.0"
+  description: >
+    Awards two or more sponsorships together, giving each student at most one. Rules and design:
+    docs/MULTI_MATCHING_PLAN.md.
+
+
+    **Flow.** Finalize each ranking → create a draft → review, exclude students if needed → confirm
+    (makes the awards) → record declines and approve replacements → close.
+
+
+    **Access.** System admin and financial assistance coordinator; `/matching-runs/me` is for
+    students. A coordinator can use only sponsorships they handle, and sees only runs in which
+    every sponsorship is theirs. Other roles get `400` with `errorMessage: "FORBIDDEN"`.
+
+
+    **While a sponsorship is in a draft or confirmed run**, it cannot be awarded one by one and its
+    ranking cannot be finalized again. Discarding or closing the run releases it.
+
+
+    Successful responses are wrapped as `{ data: ... }`. Failures return `400` with the reason in
+    `errorDetails`.
+
+servers:
+  - url: "/api/v1"
+    description: "Application API base"
+
+tags:
+  - name: "Matching runs"
+
+paths:
+  /matching-runs/candidates:
+    get:
+      tags: ["Matching runs"]
+      summary: "Sponsorships that can be put in a run"
+      description: "`selectable: false` comes with a `reason`: not ranked, no allowance, no free seats, or already in a run."
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        sponsorshipId: { type: string, format: uuid }
+                        name: { type: string }
+                        academicYearId: { type: string, format: uuid }
+                        academicYear: { type: string, nullable: true, example: "2026-2027" }
+                        schoolTerm: { nullable: true }
+                        seats: { type: integer, nullable: true }
+                        selectable: { type: boolean }
+                        reason: { type: string, nullable: true }
+
+  /matching-runs:
+    get:
+      tags: ["Matching runs"]
+      summary: "List runs, newest first (discarded ones are left out)"
+      parameters:
+        - $ref: "#/components/parameters/Offset"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200": { description: "`data.data` holds the runs, `data.total` the count" }
+    post:
+      tags: ["Matching runs"]
+      summary: "Create a draft"
+      description: "Calculates every outcome. Awards nobody and notifies nobody. All sponsorships must share one academic year."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, sponsorshipIds]
+              properties:
+                name: { type: string, maxLength: 255 }
+                sponsorshipIds:
+                  type: array
+                  minItems: 2
+                  maxItems: 50
+                  items: { type: string, format: uuid }
+      responses:
+        "201":
+          description: "The draft"
+          content: { application/json: { schema: { $ref: "#/components/schemas/RunResponse" } } }
+        "400": { description: "A sponsorship cannot be used; `errorDetails` names it and says why" }
+
+  /matching-runs/me:
+    get:
+      tags: ["Matching runs"]
+      summary: "The logged-in student's own results"
+      description: "Confirmed and closed runs only. Never includes ranks, scores, staff remarks or other students. `suggestedSponsorships` is empty once the student holds an award."
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      runs:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            runId: { type: string, format: uuid }
+                            runName: { type: string }
+                            confirmedAt: { type: string, format: date-time }
+                            results:
+                              type: array
+                              items:
+                                type: object
+                                properties:
+                                  sponsorshipId: { type: string, format: uuid }
+                                  sponsorshipName: { type: string }
+                                  outcome: { $ref: "#/components/schemas/Outcome" }
+                                  waitlistPosition: { type: integer, nullable: true }
+                                  nearMiss: { type: boolean }
+                                  reasons: { type: array, items: { $ref: "#/components/schemas/Reason" } }
+                                  message: { type: string }
+                      suggestedSponsorships:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            sponsorshipId: { type: string, format: uuid }
+                            name: { type: string }
+
+  /matching-runs/{runId}:
+    parameters: [{ $ref: "#/components/parameters/RunId" }]
+    get:
+      tags: ["Matching runs"]
+      summary: "Seats, budget, cutoffs, counts, overrides and alerts"
+      responses:
+        "200":
+          description: "OK"
+          content: { application/json: { schema: { $ref: "#/components/schemas/RunResponse" } } }
+
+  /matching-runs/{runId}/results:
+    parameters: [{ $ref: "#/components/parameters/RunId" }]
+    get:
+      tags: ["Matching runs"]
+      summary: "Results, one row per student"
+      description: >
+        A student appears once, under their strongest outcome (AWARDED, DECLINED, WAITLISTED,
+        CONFLICT_SKIPPED, EXCLUDED, INELIGIBLE). Filtering by CONFLICT_SKIPPED instead returns every
+        student skipped for at least one sponsorship, so the counts can add up to more than the total.
+      parameters:
+        - { name: outcome, in: query, schema: { $ref: "#/components/schemas/Outcome" } }
+        - { name: search, in: query, description: "Name, application ID or sponsorship", schema: { type: string } }
+        - $ref: "#/components/parameters/Offset"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      total: { type: integer }
+                      data: { type: array, items: { $ref: "#/components/schemas/StudentResult" } }
+
+  /matching-runs/{runId}/export:
+    parameters: [{ $ref: "#/components/parameters/RunId" }]
+    get:
+      tags: ["Matching runs"]
+      summary: "All results as a CSV file"
+      responses:
+        "200": { description: "CSV", content: { text/csv: { schema: { type: string } } } }
+
+  /matching-runs/{runId}/overrides:
+    parameters: [{ $ref: "#/components/parameters/RunId" }]
+    post:
+      tags: ["Matching runs"]
+      summary: "Draft only: exclude a student from a sponsorship and recalculate"
+      requestBody: { $ref: "#/components/requestBodies/PairWithReason" }
+      responses:
+        "201":
+          description: "The recalculated run"
+          content: { application/json: { schema: { $ref: "#/components/schemas/RunResponse" } } }
+
+  /matching-runs/{runId}/overrides/{overrideId}:
+    parameters:
+      - $ref: "#/components/parameters/RunId"
+      - { name: overrideId, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: ["Matching runs"]
+      summary: "Draft only: undo an exclusion and recalculate"
+      responses:
+        "200":
+          description: "The recalculated run"
+          content: { application/json: { schema: { $ref: "#/components/schemas/RunResponse" } } }
+
+  /matching-runs/{runId}/recalculate:
+    parameters: [{ $ref: "#/components/parameters/RunId" }]
+    post:
+      tags: ["Matching runs"]
+      summary: "Draft only: recalculate from the current seats, budget and applications"
+      responses:
+        "200":
+          description: "The recalculated run"
+          content: { application/json: { schema: { $ref: "#/components/schemas/RunResponse" } } }
+
+  /matching-runs/{runId}/confirm:
+    parameters: [{ $ref: "#/components/parameters/RunId" }]
+    post:
+      tags: ["Matching runs"]
+      summary: "Make all awards, assign award numbers and notify the students"
+      description: "All or nothing. Refused when anything changed since the draft was calculated: recalculate, review, then confirm."
+      responses:
+        "200":
+          description: "The confirmed run"
+          content: { application/json: { schema: { $ref: "#/components/schemas/RunResponse" } } }
+
+  /matching-runs/{runId}/discard:
+    parameters: [{ $ref: "#/components/parameters/RunId" }]
+    post:
+      tags: ["Matching runs"]
+      summary: "Drop a draft and release its sponsorships"
+      responses: { "200": { description: "`{ id, status: DISCARDED }`" } }
+
+  /matching-runs/{runId}/close:
+    parameters: [{ $ref: "#/components/parameters/RunId" }]
+    post:
+      tags: ["Matching runs"]
+      summary: "End a confirmed run: no more replacements, sponsorships released"
+      responses:
+        "200":
+          description: "The closed run"
+          content: { application/json: { schema: { $ref: "#/components/schemas/RunResponse" } } }
+
+  /matching-runs/{runId}/decline:
+    parameters: [{ $ref: "#/components/parameters/RunId" }]
+    post:
+      tags: ["Matching runs"]
+      summary: "Confirmed run: record that a student declined their award"
+      description: "Sets the application to DECLINED and frees the seat. The award number stays on record. Nobody else is awarded."
+      requestBody: { $ref: "#/components/requestBodies/PairWithReason" }
+      responses:
+        "200":
+          description: "OK"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      declined:
+                        type: object
+                        properties:
+                          sponsorshipId: { type: string, format: uuid }
+                          studentId: { type: string, format: uuid }
+                      suggestedReplacement:
+                        nullable: true
+                        allOf: [{ $ref: "#/components/schemas/Replacement" }]
+
+  /matching-runs/{runId}/replacements:
+    parameters: [{ $ref: "#/components/parameters/RunId" }]
+    get:
+      tags: ["Matching runs"]
+      summary: "The next waitlisted student for each sponsorship with a free seat"
+      responses:
+        "200":
+          description: "OK (empty unless the run is confirmed)"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Replacement" } }
+    post:
+      tags: ["Matching runs"]
+      summary: "Approve a suggested replacement: award and notify them"
+      description: "Only the student currently suggested is accepted. Seats, budget and the one-grant rule are checked again."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sponsorshipId, studentId]
+              properties:
+                sponsorshipId: { type: string, format: uuid }
+                studentId: { type: string, format: uuid }
+      responses:
+        "200":
+          description: "The updated run"
+          content: { application/json: { schema: { $ref: "#/components/schemas/RunResponse" } } }
+
+components:
+  parameters:
+    RunId: { name: runId, in: path, required: true, schema: { type: string, format: uuid } }
+    Offset: { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+  requestBodies:
+    PairWithReason:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [sponsorshipId, studentId, reason]
+            properties:
+              sponsorshipId: { type: string, format: uuid }
+              studentId: { type: string, format: uuid }
+              reason: { type: string, maxLength: 1000, description: "Shown to staff only" }
+  schemas:
+    Outcome:
+      type: string
+      enum: [AWARDED, WAITLISTED, CONFLICT_SKIPPED, INELIGIBLE, EXCLUDED, DECLINED]
+    Reason:
+      type: object
+      properties:
+        code:
+          type: string
+          enum: [INCOME_TOO_HIGH, GRADE_TOO_LOW, RESIDENCY_MISMATCH, DOCUMENT_MISSING, DATA_MISSING, HAS_EXISTING_SCHOLARSHIP]
+        message: { type: string }
+        actual: { description: "The student's value, when there is one" }
+        required: { description: "What the sponsorship asks for" }
+    GrantOutcome:
+      type: object
+      properties:
+        sponsorshipId: { type: string, format: uuid }
+        sponsorshipName: { type: string }
+        outcome: { $ref: "#/components/schemas/Outcome" }
+        rank: { type: integer, nullable: true }
+        score: { type: number, nullable: true }
+        waitlistPosition: { type: integer, nullable: true }
+        tieBroken: { type: boolean }
+        isReplacement: { type: boolean }
+        reasons: { type: array, items: { $ref: "#/components/schemas/Reason" } }
+        remarks: { type: string, nullable: true, description: "Reason of an exclusion or decline" }
+    StudentResult:
+      type: object
+      properties:
+        studentId: { type: string, format: uuid }
+        appId: { type: string, nullable: true }
+        name: { type: string }
+        program: { type: string, nullable: true }
+        shsGwa: { type: number, nullable: true }
+        collegeGwa: { type: number, nullable: true }
+        familyIncome: { type: number, nullable: true }
+        outcome: { $ref: "#/components/schemas/Outcome" }
+        nearMiss: { type: boolean, description: "Failed exactly one rule of a sponsorship" }
+        recommendation: { type: string }
+        grants: { type: array, items: { $ref: "#/components/schemas/GrantOutcome" } }
+    Replacement:
+      type: object
+      properties:
+        sponsorshipId: { type: string, format: uuid }
+        sponsorshipName: { type: string }
+        freeSeats: { type: integer }
+        studentId: { type: string, format: uuid }
+        appId: { type: string, nullable: true }
+        studentName: { type: string }
+        rank: { type: integer }
+        score: { type: number }
+        waitlistPosition: { type: integer }
+    RunResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            method: { type: string, enum: [PRIORITY_GREEDY] }
+            status: { type: string, enum: [DRAFT, CONFIRMED, CLOSED, DISCARDED] }
+            createdAt: { type: string, format: date-time }
+            confirmedAt: { type: string, format: date-time, nullable: true }
+            sponsorships:
+              type: array
+              items:
+                type: object
+                properties:
+                  sponsorshipId: { type: string, format: uuid }
+                  name: { type: string }
+            grants:
+              type: array
+              items:
+                type: object
+                properties:
+                  sponsorshipId: { type: string, format: uuid }
+                  sponsorshipName: { type: string }
+                  seats: { type: integer, description: "Free seats when the results were calculated" }
+                  awarded: { type: integer }
+                  unfilled: { type: integer }
+                  waitlisted: { type: integer }
+                  allowance: { type: number }
+                  leftoverBudget: { type: number }
+                  cutoff:
+                    type: object
+                    nullable: true
+                    description: "Last awarded applicant"
+                    properties:
+                      rank: { type: integer }
+                      score: { type: number }
+                  tieAtCutoff: { type: boolean }
+            counts:
+              type: object
+              description: "Students per outcome, plus `total`"
+              additionalProperties: { type: integer }
+            overrides:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  sponsorshipId: { type: string, format: uuid }
+                  studentId: { type: string, format: uuid }
+                  reason: { type: string }
+                  createdBy: { type: string, format: uuid }
+                  createdAt: { type: string, format: date-time }
+            alerts:
+              type: array
+              items:
+                type: object
+                properties:
+                  code: { type: string, enum: [TIE_AT_CUTOFF, UNFILLED_SEATS, LEFTOVER_BUDGET, OVERRIDES] }
+                  sponsorshipId: { type: string, format: uuid, nullable: true }
+                  message: { type: string }

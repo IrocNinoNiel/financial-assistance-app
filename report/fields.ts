@@ -1,4 +1,4 @@
-import { manilaToday, toManilaDateString } from "../utils";
+import { combinedFamilyIncome, manilaToday, toManilaDateString } from "../utils";
 
 // Shared formatting used by the fixed reports and the ad hoc field catalogue.
 // A "grantee row" is a sponsorshipApplication with its student (plus address
@@ -69,13 +69,6 @@ export const ageOn = (birthdate: any, today: string = manilaToday()): number | n
   let age = ty - by;
   if (tm < bm || (tm === bm && td < bd)) age -= 1;
   return age;
-};
-
-const combinedIncome = (s: any): number | null => {
-  const incomes = [s?.father_income, s?.mother_income, s?.guardian_income]
-    .map(num)
-    .filter((v): v is number => v !== null);
-  return incomes.length ? incomes.reduce((a, b) => a + b, 0) : null;
 };
 
 // Always-first columns of every grantee-based report.
@@ -164,7 +157,7 @@ export const ADHOC_FIELDS: ReportField[] = [
 
   // Family
   { key: "numberOfSiblings", label: "Number of Siblings", group: "Family", sponsorVisible: false, type: "number", weight: 0.7, get: (r) => s(r).number_of_siblings ?? null },
-  { key: "combinedFamilyIncome", label: "Combined Family Income", group: "Family", sponsorVisible: false, type: "money", weight: 1.1, get: (r) => combinedIncome(s(r)) },
+  { key: "combinedFamilyIncome", label: "Combined Family Income", group: "Family", sponsorVisible: false, type: "money", weight: 1.1, get: (r) => combinedFamilyIncome(s(r)) },
 
   // Emergency contact
   { key: "emergencyContactName", label: "Name", group: "Emergency Contact", sponsorVisible: false, weight: 1.6, get: (r) => s(r).emergency_contact_name ?? null },

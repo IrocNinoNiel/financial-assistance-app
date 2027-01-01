@@ -178,12 +178,14 @@ beforeEach(() => {
   jest.clearAllMocks();
   __mockPrisma.user.findUnique.mockResolvedValue({ role: { name: 'financial assistance coordinator' } });
   __mockPrisma.sponsorship.findFirst.mockResolvedValue({ id: uuidToBinary(SPONSORSHIP_ID) });
+  __mockPrisma.sponsorship.findMany.mockResolvedValue([]);
   __mockPrisma.sponsorshipCriteriaPairwise.findMany.mockResolvedValue([]);
   __mockPrisma.sponsorshipApplication.findMany.mockResolvedValue([]);
-  __mockPrisma.customInputCriterion.findFirst.mockImplementation(async ({ where }: any) => {
+  __mockPrisma.customInputCriterion.findMany.mockImplementation(async ({ where }: any) => {
     const crit = Object.values(CRIT).find((c) => idByHex(c) === hex(where.sponsorship_criterion_id))!;
-    const student = [STUDENT_1, STUDENT_2].find((s) => idByHex(s) === hex(where.student_id))!;
-    return { value: values[crit][student] };
+    return where.student_id.in.map((student_id: Uint8Array) => ({
+      student_id, value: values[crit][[STUDENT_1, STUDENT_2].find((s) => idByHex(s) === hex(student_id))!],
+    }));
   });
   __mockPrisma.rankingResult.updateMany.mockResolvedValue({ count: 0 });
   __mockPrisma.rankingResultEntry.findFirst.mockResolvedValue(null);
@@ -225,6 +227,80 @@ describe('computeRanking', () => {
   });
 });
 
+describe('applicants with missing values', () => {
+  const columnCriterion = (id: string, name: string, preference: 'MIN' | 'MAX', data_source = 'COLUMN', formula_type: string | null = null) =>
+    ({ ...criterionRow(id, name, preference), data_source, formula_type });
+  /** Ranks Ana and Ben on one column-based criterion plus an equal essay score. */
+  const rankBy = async (criterion: any, columns: string[], students: Record<string, any>) => {
+    const essay = criterionRow(CRIT.essay, 'essay', 'MAX');
+    __mockPrisma.sponsorshipCriteriaPairwise.findMany.mockResolvedValue([pairwiseRow(criterion, essay, 1)]);
+    __mockPrisma.criterionRequiredColumn.findMany.mockResolvedValue(columns.map((column) => ({ table: 'student', column })));
+    __mockPrisma.customInputCriterion.findMany.mockImplementation(async ({ where }: any) =>
+      where.student_id.in.map((student_id: Uint8Array) => ({ student_id, value: 80 })));
+    __mockPrisma.sponsorshipApplication.findMany.mockResolvedValue([
+      applicantRow(STUDENT_1, 'APP-1', 'Ana'), applicantRow(STUDENT_2, 'APP-2', 'Ben'),
+    ]);
+    __mockPrisma.student.findMany.mockImplementation(async ({ where }: any) =>
+      where.id.in.map((id: Uint8Array) => ({ id, ...students[[STUDENT_1, STUDENT_2].find((s) => idByHex(s) === hex(id))!] })));
+    return computeRanking(SPONSORSHIP_ID);
+  };
+  const INCOMES = ['father_income', 'mother_income', 'guardian_income'];
+
+  it('leaves out a student without a college GWA instead of ranking them first', async () => {
+    const ranking = await rankBy(columnCriterion(CRIT.gwa, 'gwa', 'MIN'), ['college_gwa'], {
+      [STUDENT_1]: { college_gwa: null }, [STUDENT_2]: { college_gwa: 1.5 },
+    });
+
+    expect(ranking.results.map((r) => r.appId)).toEqual(['APP-2']);
+    expect(ranking.excluded).toEqual([expect.objectContaining({
+      studentId: STUDENT_1, appId: 'APP-1', reasons: [{ code: 'DATA_MISSING', message: 'No value for GWA.' }],
+    })]);
+  });
+
+  it('keeps a real 0', async () => {
+    const ranking = await rankBy(columnCriterion(CRIT.income, 'income', 'MIN'), ['father_income'], {
+      [STUDENT_1]: { father_income: 0 }, [STUDENT_2]: { father_income: 9000 },
+    });
+
+    expect(ranking.excluded).toEqual([]);
+    expect(ranking.results.map((r) => r.appId)).toEqual(['APP-1', 'APP-2']);
+  });
+
+  it('adds up the incomes that are filled in, and leaves out a student with none', async () => {
+    const ranking = await rankBy(columnCriterion(CRIT.income, 'income', 'MIN', 'COMPUTED', 'SUM'), INCOMES, {
+      [STUDENT_1]: { father_income: 5000, mother_income: null, guardian_income: null },
+      [STUDENT_2]: { father_income: null, mother_income: null, guardian_income: null },
+    });
+
+    expect(ranking.results.map((r) => [r.appId, r.breakdown!.income.raw])).toEqual([['APP-1', 5000]]);
+    expect(ranking.excluded.map((e) => e.appId)).toEqual(['APP-2']);
+  });
+
+  it('reads an unanswered yes/no field as No', async () => {
+    const ranking = await rankBy(columnCriterion(CRIT.gwa, 'pwd', 'MAX'), ['is_pwd'], {
+      [STUDENT_1]: { is_pwd: null }, [STUDENT_2]: { is_pwd: true },
+    });
+
+    expect(ranking.excluded).toEqual([]);
+    expect(ranking.results.map((r) => r.appId)).toEqual(['APP-2', 'APP-1']);
+  });
+
+  it('leaves out a student with no score entered for a custom criterion', async () => {
+    const gwa = criterionRow(CRIT.gwa, 'gwa', 'MIN');
+    const essay = criterionRow(CRIT.essay, 'essay', 'MAX');
+    __mockPrisma.sponsorshipCriteriaPairwise.findMany.mockResolvedValue([pairwiseRow(gwa, essay, 1)]);
+    __mockPrisma.sponsorshipApplication.findMany.mockResolvedValue([applicantRow(STUDENT_1, 'APP-1', 'Ana')]);
+    __mockPrisma.customInputCriterion.findMany.mockResolvedValue([]);
+
+    const ranking = await computeRanking(SPONSORSHIP_ID);
+
+    expect(ranking.results).toEqual([]);
+    expect(ranking.excluded[0].reasons.map((r) => r.message)).toEqual(['No value for GWA.', 'No value for ESSAY.']);
+    await expect(finalizeRanking(SPONSORSHIP_ID, `Bearer ${token}`)).rejects.toThrow('missing a value');
+    expect(__mockPrisma.rankingResult.create).not.toHaveBeenCalled();
+  });
+});
+
 describe('finalize and the RANKED gate', () => {
   const gwa = criterionRow(CRIT.gwa, 'gwa', 'MIN');
   const essay = criterionRow(CRIT.essay, 'essay', 'MAX');
@@ -238,7 +314,7 @@ describe('finalize and the RANKED gate', () => {
       id: uuidToBinary(USER_ID), sponsorship_id: data.sponsorship_id, criteria: data.criteria,
       consistency_ratio: data.consistency_ratio, lambda_max: data.lambda_max,
       finalized_at: new Date('2026-12-13T00:00:00Z'), finalized_by: data.finalized_by,
-      entries: data.entries.create,
+      entries: data.entries.create, exclusions: data.exclusions.create,
     }));
   });
 
@@ -253,6 +329,7 @@ describe('finalize and the RANKED gate', () => {
     expect(data.entries.create).toHaveLength(2);
     expect(snapshot.results.map((r) => r.appId)).toEqual(['APP-1', 'APP-2']);
     expect(snapshot.criteria.map((c) => c.name)).toEqual(['gwa', 'essay']);
+    expect(snapshot.excluded).toEqual([]);
   });
 
   it('refuses to finalize with nobody to rank', async () => {

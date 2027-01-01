@@ -2,7 +2,8 @@ import { Router } from "express";
 import { validateApplyScholarship, validateBulkCustomInputPayload, validateChangeStudentStatus, validateCustomInputPayload, validatedAppStageParams, validateGetAllCustomInput, validateQueryParams, validateSponsorship, validateSponsorshipId, validateStudentId, validateUpdateCriterionPayload, validateUpdateSponsorshipActive, validateUpdateSponsorshipStatus } from "../middleware/validation";
 import { ResponseHandler } from "../response";
 import { ApplySponsorshipRequest, ApplySponsorshipResponse, ConvertedGetAllApplicantsByStageResult, criterionCategoryResponse, CriterionPayload, CriterionResponse, CustomInput, CustomInputResponse, DataSourceTable, ERROR_MESSAGES, getQueryParams, PairwiseMatrixResult, QueryParams, SawScoreType, SponsorshipRequest, SponsorshipResponse, SUCCESS_MESSAGES, ToSponsorshipCriteriResponse, UpdateStudentStatusRequest, VALIDATION_MESSAGES } from "../utils";
-import { adjustStudentEligibilityStatus, applyToSponsorship, bulkUpsertCustomInput, cancelStudentApplication, checkRemainingSlot, checkSponsorshipLimit, createSponsorship, deleteOneSponsorship, getAllApplicantsByStage, getAllAvailableSponsorship, getAllCriterionCustomInputValue, getAllSponsorship, getAllStudentSponsorship, getCategoryCriterion, getDataSources, getOneSponsorship, getOneStudentSponsorship, rankStudent, updateSponsorship, updateSponsorshipActive, updateSponsorshipCriterion, updateSponsorshipStatus, previewRanking, finalizeRanking, getFinalizedRanking } from "./service";
+import { ownSponsorship, ownStudentOrStaff } from "../middleware/ownership";
+import { adjustStudentEligibilityStatus, applyToSponsorship, bulkUpsertCustomInput, cancelStudentApplication, checkRemainingSlot, createSponsorship, deleteOneSponsorship, getAllApplicantsByStage, getAllAvailableSponsorship, getAllCriterionCustomInputValue, getAllSponsorship, getAllStudentSponsorship, getCategoryCriterion, getDataSources, getOneSponsorship, getOneStudentSponsorship, rankStudent, updateSponsorship, updateSponsorshipActive, updateSponsorshipCriterion, updateSponsorshipStatus, previewRanking, finalizeRanking, getFinalizedRanking } from "./service";
 import { allowRoles } from "../middleware/authentication";
 
 export default () => {
@@ -23,7 +24,7 @@ export default () => {
         }
     }); 
 
-    sponsorshipAPI.put('/coordinator/:sponsorshipId', allowRoles('system admin', 'financial assistance coordinator' ), validateSponsorship, validateSponsorshipId, async (req, res) => {
+    sponsorshipAPI.put('/coordinator/:sponsorshipId', allowRoles('system admin', 'financial assistance coordinator' ), validateSponsorship, validateSponsorshipId, ownSponsorship, async (req, res) => {
 
         try {
             const { sponsorshipId } = req.params;
@@ -40,7 +41,7 @@ export default () => {
     }); 
 
     // Open or close applications, or mark a sponsorship completed.
-    sponsorshipAPI.patch('/coordinator/:sponsorshipId/status', allowRoles('system admin', 'financial assistance coordinator' ), validateUpdateSponsorshipStatus, async (req, res) => {
+    sponsorshipAPI.patch('/coordinator/:sponsorshipId/status', allowRoles('system admin', 'financial assistance coordinator' ), validateUpdateSponsorshipStatus, ownSponsorship, async (req, res) => {
         try {
             const authHeader: string = req.headers.authorization;
             const { sponsorshipId } = req.params;
@@ -53,7 +54,7 @@ export default () => {
 
     // Setup Manager "Active" toggle: is the sponsor still participating? Inactive hides the
     // sponsorship from the landing page and closes it for applications.
-    sponsorshipAPI.patch('/coordinator/:sponsorshipId/active', allowRoles('system admin', 'financial assistance coordinator' ), validateUpdateSponsorshipActive, async (req, res) => {
+    sponsorshipAPI.patch('/coordinator/:sponsorshipId/active', allowRoles('system admin', 'financial assistance coordinator' ), validateUpdateSponsorshipActive, ownSponsorship, async (req, res) => {
         try {
             const authHeader: string = req.headers.authorization;
             const { sponsorshipId } = req.params;
@@ -64,7 +65,7 @@ export default () => {
         }
     });
 
-    sponsorshipAPI.get('/coordinator/:sponsorshipId', allowRoles('system admin', 'financial assistance coordinator', ), validateSponsorshipId, async (req, res) => {
+    sponsorshipAPI.get('/coordinator/:sponsorshipId', allowRoles('system admin', 'financial assistance coordinator', ), validateSponsorshipId, ownSponsorship, async (req, res) => {
 
         try {
             const { sponsorshipId } = req.params;
@@ -75,7 +76,7 @@ export default () => {
         }
     }); 
 
-    sponsorshipAPI.delete('/coordinator/:sponsorshipId', allowRoles('system admin', 'financial assistance coordinator', ), validateSponsorshipId, async (req, res) => {
+    sponsorshipAPI.delete('/coordinator/:sponsorshipId', allowRoles('system admin', 'financial assistance coordinator', ), validateSponsorshipId, ownSponsorship, async (req, res) => {
 
         try {
             const { sponsorshipId } = req.params;
@@ -91,7 +92,6 @@ export default () => {
         try {
 
             const params: QueryParams = getQueryParams(req);
-            console.log("parameter", params);
             const authHeader: string = req.headers.authorization;
             const data: SponsorshipResponse[] = await getAllSponsorship( authHeader, params );
             ResponseHandler.ok(req, res, data);
@@ -113,15 +113,14 @@ export default () => {
     sponsorshipAPI.get('/applicants/by-stage', allowRoles('system admin', 'financial assistance coordinator' ), validateQueryParams, validatedAppStageParams, async (req, res) => {
         try {
             const params: QueryParams = getQueryParams(req);
-            console.log("parameter", params);
-            const data: ConvertedGetAllApplicantsByStageResult = await getAllApplicantsByStage( params );
+            const data: ConvertedGetAllApplicantsByStageResult = await getAllApplicantsByStage( params, req.headers.authorization );
             ResponseHandler.ok(req, res, data);
         } catch (err) {
             ResponseHandler.invalidRequest(req,res , err.message);
         }
     })
 
-    sponsorshipAPI.put('/update-criterion/:sponsorshipId', allowRoles('system admin', 'financial assistance coordinator' ), validateSponsorshipId,validateUpdateCriterionPayload, async (req, res) => {
+    sponsorshipAPI.put('/update-criterion/:sponsorshipId', allowRoles('system admin', 'financial assistance coordinator' ), validateSponsorshipId,validateUpdateCriterionPayload, ownSponsorship, async (req, res) => {
         try {
             const payload: CriterionPayload = req.body;
             const authHeader: string = req.headers.authorization;
@@ -133,7 +132,7 @@ export default () => {
         }
     });
 
-    sponsorshipAPI.post('/bulk-upsert-custom-input', allowRoles('system admin', 'financial assistance coordinator' ), validateBulkCustomInputPayload, async (req, res) => {
+    sponsorshipAPI.post('/bulk-upsert-custom-input', allowRoles('system admin', 'financial assistance coordinator' ), validateBulkCustomInputPayload, ownSponsorship, async (req, res) => {
         try {
             const payload: CustomInput[] = req.body;
             const authHeader: string = req.headers.authorization;
@@ -144,7 +143,7 @@ export default () => {
         }
     });
 
-    sponsorshipAPI.get('/custom-input', allowRoles('system admin', 'financial assistance coordinator' ), validateGetAllCustomInput, async (req, res) => {
+    sponsorshipAPI.get('/custom-input', allowRoles('system admin', 'financial assistance coordinator' ), validateGetAllCustomInput, ownSponsorship, async (req, res) => {
         try {
             const params: QueryParams = getQueryParams(req);
             const result: CustomInputResponse[] = await getAllCriterionCustomInputValue( params );
@@ -163,27 +162,21 @@ export default () => {
         }
     });
 
-    sponsorshipAPI.put('/coordinator/students/:studentId/status', allowRoles('system admin', 'financial assistance coordinator' ), validateStudentId, validateChangeStudentStatus, async (req, res)  => {
+    sponsorshipAPI.put('/coordinator/students/:studentId/status', allowRoles('system admin', 'financial assistance coordinator' ), validateStudentId, validateChangeStudentStatus, ownSponsorship, async (req, res)  => {
         try {
             const authHeader: string = req.headers.authorization;
             const { studentId } = req.params;
             const payload: UpdateStudentStatusRequest = req.body;
 
-            const noAvailableSlot: boolean = await checkSponsorshipLimit( payload );
-
-            if( noAvailableSlot ) {
-                ResponseHandler.invalidRequest(req, res, VALIDATION_MESSAGES.LIMIT_REACHED);
-            } else {
-                const response = await adjustStudentEligibilityStatus(studentId, payload, authHeader);
-                ResponseHandler.updated(req, res, response);
-            }
+            const response = await adjustStudentEligibilityStatus(studentId, payload, authHeader);
+            ResponseHandler.updated(req, res, response);
         } catch (err) {
             ResponseHandler.invalidRequest(req,res , err.message);
         }
     });
 
     // Live ranking with weights, consistency and per-criterion breakdown (nothing is saved).
-    sponsorshipAPI.get('/rank-student/:sponsorshipId/preview', allowRoles('system admin', 'financial assistance coordinator' ), validateSponsorshipId, async (req, res) => {
+    sponsorshipAPI.get('/rank-student/:sponsorshipId/preview', allowRoles('system admin', 'financial assistance coordinator' ), validateSponsorshipId, ownSponsorship, async (req, res) => {
         try {
             ResponseHandler.ok(req, res, await previewRanking(req.params.sponsorshipId));
         } catch (err) {
@@ -192,7 +185,7 @@ export default () => {
     });
 
     // Freeze the current ranking; required before applicants can be marked RANKED.
-    sponsorshipAPI.post('/rank-student/:sponsorshipId/finalize', allowRoles('system admin', 'financial assistance coordinator' ), validateSponsorshipId, async (req, res) => {
+    sponsorshipAPI.post('/rank-student/:sponsorshipId/finalize', allowRoles('system admin', 'financial assistance coordinator' ), validateSponsorshipId, ownSponsorship, async (req, res) => {
         try {
             const result = await finalizeRanking(req.params.sponsorshipId, req.headers.authorization);
             ResponseHandler.created(req, res, result);
@@ -202,7 +195,7 @@ export default () => {
     });
 
     // The active finalized ranking (data: null when none has been finalized yet).
-    sponsorshipAPI.get('/rank-student/:sponsorshipId/result', allowRoles('system admin', 'financial assistance coordinator' ), validateSponsorshipId, async (req, res) => {
+    sponsorshipAPI.get('/rank-student/:sponsorshipId/result', allowRoles('system admin', 'financial assistance coordinator' ), validateSponsorshipId, ownSponsorship, async (req, res) => {
         try {
             ResponseHandler.ok(req, res, await getFinalizedRanking(req.params.sponsorshipId));
         } catch (err) {
@@ -210,7 +203,7 @@ export default () => {
         }
     });
 
-    sponsorshipAPI.get('/rank-student/:sponsorshipId', allowRoles('system admin', 'financial assistance coordinator' ), validateSponsorshipId, async (req, res) => {
+    sponsorshipAPI.get('/rank-student/:sponsorshipId', allowRoles('system admin', 'financial assistance coordinator' ), validateSponsorshipId, ownSponsorship, async (req, res) => {
         try {
             const { sponsorshipId } = req.params;
             const result: SawScoreType[] = await rankStudent( sponsorshipId );
@@ -223,9 +216,9 @@ export default () => {
     // for students
 
     sponsorshipAPI.get('/student/available', (req, res) => {
-        ResponseHandler.internalServerError( req, res, VALIDATION_MESSAGES.STUDENT_ID_REQUIRED);
+        ResponseHandler.invalidRequest( req, res, VALIDATION_MESSAGES.STUDENT_ID_REQUIRED);
     });
-    sponsorshipAPI.get('/student/available/:studentId', allowRoles('system admin', 'student' ), validateStudentId, validateQueryParams, async (req, res) => {
+    sponsorshipAPI.get('/student/available/:studentId', allowRoles('system admin', 'student' ), validateStudentId, validateQueryParams, ownStudentOrStaff, async (req, res) => {
 
         try {
             const { studentId } = req.params;
@@ -250,7 +243,7 @@ export default () => {
         }
     }); 
 
-    sponsorshipAPI.post('/student/', allowRoles('system admin', 'student'),  validateApplyScholarship, async (req, res) => {
+    sponsorshipAPI.post('/student/', allowRoles('system admin', 'student'),  validateApplyScholarship, ownStudentOrStaff, async (req, res) => {
 
         try {
             const authHeader = req.headers.authorization;
@@ -269,7 +262,7 @@ export default () => {
         }
     }); 
 
-    sponsorshipAPI.delete('/student/:studentId/cancel/:sponsorshipId', allowRoles('system admin', 'student'), validateStudentId, validateSponsorshipId, async (req, res) => {
+    sponsorshipAPI.delete('/student/:studentId/cancel/:sponsorshipId', allowRoles('system admin', 'student'), validateStudentId, validateSponsorshipId, ownStudentOrStaff, async (req, res) => {
         try {
             const { studentId, sponsorshipId } = req.params;
             await cancelStudentApplication(studentId, sponsorshipId);
@@ -285,7 +278,7 @@ export default () => {
         }
     });
 
-    sponsorshipAPI.get('/student/my-sponsorships/:studentId', allowRoles('system admin', 'student'), validateStudentId, validateQueryParams, async (req, res) => {
+    sponsorshipAPI.get('/student/my-sponsorships/:studentId', allowRoles('system admin', 'student'), validateStudentId, validateQueryParams, ownStudentOrStaff, async (req, res) => {
 
         try {
 

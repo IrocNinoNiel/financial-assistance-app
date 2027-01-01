@@ -2,12 +2,12 @@ import { ACADEMIC_STRANDS, APPLICATION_STAGE, FIXED_PREFERENCE_COLUMNS, formatMe
 import { NextFunction, Request, RequestHandler, Response } from "express";
 import ResponseHandler from "../response/response";
 import { validationResult, body, param } from "express-validator";
-import { siblings_sibling_status, sponsorship_status } from "@prisma/client";
+import { matching_outcome, siblings_sibling_status, sponsorship_status } from "@prisma/client";
 import { buildPairwiseMatrix, calculateConsistency, missingPairs } from "../utils/ranking";
 import { checkEmailExists, checkRole, checkUsernameExists, getUserRole } from "../authentication/service";
 import { doesStudentExist, getOneStudent, getOneStudentUsingUserId, isEmailTakenByAnotherStudent } from "../student/service";
 import { query } from "express-validator";
-import { checkBarangayExist, checkCityMunExist, checkProvinceExist, checkRegionExist } from "../address/service";
+import { checkBarangayExist, doCityMunsExist, checkCityMunExist, checkProvinceExist, checkRegionExist } from "../address/service";
 import { checkIfNotSponsor, doesUserExist } from "../user/service";
 import { checkIfInvalidSchoolId, checkSchoolExist, checkSchoolNameExist } from "../school/service";
 import { checkAcademicYearId, checkExistingAcademicYear } from "../academicYear/service";
@@ -45,7 +45,7 @@ export const validateLoginInput = async (req: Request, res: Response, next: Next
   const errors: error[] = [];
 
   // Validate email
-  if (!data.username) {
+  if (!data.username || typeof data.username !== 'string') {
     errors.push({ field: "username", message: VALIDATION_MESSAGES.USERNAME_INVALID });
   }
 
@@ -62,9 +62,12 @@ export const validateLoginInput = async (req: Request, res: Response, next: Next
   }
 };
 
+const isNotBlank = (value: any): boolean => String(value).trim() !== '';
+
 const registerUserCommonValidation =  [
   body("username")
-    .notEmpty().withMessage(VALIDATION_MESSAGES.USERNAME_INVALID)
+    .isString().withMessage(VALIDATION_MESSAGES.USERNAME_INVALID)
+    .trim().notEmpty().withMessage(VALIDATION_MESSAGES.USERNAME_INVALID)
     .custom(async value => {
       const exists = await checkUsernameExists(value);
       if (exists) {
@@ -82,7 +85,8 @@ const registerUserCommonValidation =  [
     }),
   body('password')
     .notEmpty().withMessage(VALIDATION_MESSAGES.PASSWORD_REQUIRED)
-    .isLength({ min: 6 }).withMessage(VALIDATION_MESSAGES.PASSWORD_LENGTH),
+    .isLength({ min: 6 }).withMessage(VALIDATION_MESSAGES.PASSWORD_LENGTH)
+    .custom(isNotBlank).withMessage(VALIDATION_MESSAGES.PASSWORD_LENGTH),
   body('repassword')
     .notEmpty().withMessage(VALIDATION_MESSAGES.PASSWORD_REQUIRED)
     .custom((value, { req }) => {
@@ -91,9 +95,9 @@ const registerUserCommonValidation =  [
       }
       return true;
     }),
-  body("firstName").notEmpty().withMessage(VALIDATION_MESSAGES.FIRST_NAME_REQUIRED),
-  body("lastName").notEmpty().withMessage(VALIDATION_MESSAGES.LAST_NAME_REQUIRED),
-  body("mobileNumber").notEmpty().withMessage(VALIDATION_MESSAGES.INVALID_MOBILE_NUMBER),
+  body("firstName").trim().notEmpty().withMessage(VALIDATION_MESSAGES.FIRST_NAME_REQUIRED),
+  body("lastName").trim().notEmpty().withMessage(VALIDATION_MESSAGES.LAST_NAME_REQUIRED),
+  body("mobileNumber").matches(/^09\d{9}$/).withMessage(VALIDATION_MESSAGES.MOBILE_NUMBER_INVALID),
 ];
 
 const validateErrors = async (req: Request, res: Response, next: NextFunction) => {
@@ -149,8 +153,8 @@ export const validateUpdateUserInput = [
         return Promise.reject(VALIDATION_MESSAGES.EMAIL_IN_USE);
       }
     }),
-  body("firstName").notEmpty().withMessage(VALIDATION_MESSAGES.FIRST_NAME_REQUIRED),
-  body("lastName").notEmpty().withMessage(VALIDATION_MESSAGES.LAST_NAME_REQUIRED),
+  body("firstName").trim().notEmpty().withMessage(VALIDATION_MESSAGES.FIRST_NAME_REQUIRED),
+  body("lastName").trim().notEmpty().withMessage(VALIDATION_MESSAGES.LAST_NAME_REQUIRED),
   body("mobileNumber").notEmpty().withMessage(VALIDATION_MESSAGES.INVALID_MOBILE_NUMBER),
   body('roleId')
     .notEmpty().withMessage(VALIDATION_MESSAGES.INVALID_ROLE)
@@ -510,9 +514,11 @@ export const validateSchoolId = [
 ];
 
 export const validatePassword = [
+  body('currentPassword').isString().notEmpty().withMessage(VALIDATION_MESSAGES.CURRENT_PASSWORD_REQUIRED),
   body('password')
     .notEmpty().withMessage(VALIDATION_MESSAGES.PASSWORD_REQUIRED)
-    .isLength({ min: 6 }).withMessage(VALIDATION_MESSAGES.PASSWORD_LENGTH),
+    .isLength({ min: 6 }).withMessage(VALIDATION_MESSAGES.PASSWORD_LENGTH)
+    .custom(isNotBlank).withMessage(VALIDATION_MESSAGES.PASSWORD_LENGTH),
   body('repassword')
     .notEmpty().withMessage(VALIDATION_MESSAGES.PASSWORD_REQUIRED)
     .custom((value, { req }) => {
@@ -580,8 +586,8 @@ export const validateAcademicYear = [
         throw new Error(VALIDATION_MESSAGES.ACADEMIC_YEAR_ALREADY_EXISTS);
       }
     }),
-  body("dateFrom").isISO8601().withMessage(VALIDATION_MESSAGES.ACADEMIC_YEAR_DATE_FROM_REQUIRED),
-  body("dateTo").isISO8601().withMessage(VALIDATION_MESSAGES.ACADEMIC_YEAR_DATE_TO_REQUIRED),
+  body("dateFrom").isISO8601().withMessage(VALIDATION_MESSAGES.ACADEMIC_YEAR_DATE_FROM_REQUIRED).toDate(),
+  body("dateTo").isISO8601().withMessage(VALIDATION_MESSAGES.ACADEMIC_YEAR_DATE_TO_REQUIRED).toDate(),
   validateErrors
 ];
 
@@ -741,12 +747,26 @@ export const validateSponsorship =  [
   // surfaces as an opaque 400. Coerce here so the numeric contract holds end to end.
   body("batchNumber").isInt().withMessage(VALIDATION_MESSAGES.SPONSORSHIP_BATCH_NUMBER_REQUIRED).toInt(),
   body("allowExistingScholarship").optional({ nullable: true }).isBoolean().withMessage(VALIDATION_MESSAGES.SPONSORSHIP_ALLOW_EXISTING_INVALID).toBoolean(),
+  // Eligibility rules checked before ranking. null = no rule.
+  body("maxFamilyIncome").optional({ nullable: true }).isFloat({ min: 0 }).withMessage(VALIDATION_MESSAGES.SPONSORSHIP_MAX_INCOME_INVALID).toFloat(),
+  body("minShsGwa").optional({ nullable: true }).isFloat({ min: 75, max: 100 }).withMessage(VALIDATION_MESSAGES.SPONSORSHIP_MIN_SHS_GWA_INVALID).toFloat(),
+  body("maxCollegeGwa").optional({ nullable: true }).isFloat({ min: 1, max: 5 }).withMessage(VALIDATION_MESSAGES.SPONSORSHIP_MAX_COLLEGE_GWA_INVALID).toFloat(),
+  body("citymunIds").optional({ nullable: true })
+    .customSanitizer((value) => (Array.isArray(value) ? Array.from(new Set(value.map(Number))) : value))
+    .custom(async (value) => {
+      if (!Array.isArray(value) || !value.every(Number.isInteger) || !(await doCityMunsExist(value))) {
+        throw new Error(VALIDATION_MESSAGES.SPONSORSHIP_CITYMUN_INVALID);
+      }
+    }),
   body("durationFrom").isISO8601().withMessage(VALIDATION_MESSAGES.SPONSORSHIP_DURATION_FROM_REQUIRED),
   body("limit").isInt({min: 1}).withMessage(VALIDATION_MESSAGES.SPONSORSHIP_LIMIT_REQUIRED).toInt(),
   body("slot").isInt({min: 1}).withMessage(VALIDATION_MESSAGES.SPONSORSHIP_SLOT_REQUIRED).toInt(),
   body("fundAllocation").isFloat({ min: 0.01 }).withMessage(VALIDATION_MESSAGES.SPONSORSHIP_FUND_ALLOCATION_INVALID).toFloat(),
-  body("allowancePerStudent").isFloat({ min: 0.01 }).withMessage(VALIDATION_MESSAGES.SPONSORSHIP_ALLOWANCE_PER_STUDENT_INVALID).toFloat(),
+  body("allowancePerStudent").isFloat({ min: 0.01 }).withMessage(VALIDATION_MESSAGES.SPONSORSHIP_ALLOWANCE_PER_STUDENT_INVALID).toFloat()
+    .custom((value, { req }) => !(value > Number(req.body.fundAllocation)))
+    .withMessage(VALIDATION_MESSAGES.SPONSORSHIP_ALLOWANCE_OVER_FUND),
   body('name').isString().withMessage(VALIDATION_MESSAGES.SPONSORSHIP_NAME_REQUIRED)
+    .trim().notEmpty().withMessage(VALIDATION_MESSAGES.SPONSORSHIP_NAME_REQUIRED)
     .custom( async (value, {req}) => {
       const batchNumber: number = req.body.batchNumber;
       const sponsorshipId  = req.params.sponsorshipId || null;
@@ -878,7 +898,6 @@ export const validateQueryParams = [
     .isString()
     .withMessage('Search must be a string')
     .trim()
-    .escape()
     .default(''),
 
   query('sort')
@@ -1559,5 +1578,40 @@ export const validateReportAdhoc = [
   body('semester').optional({ values: 'falsy' }).isInt({ min: 1, max: 3 }).withMessage(VALIDATION_MESSAGES.REPORT_SEMESTER_INVALID),
   body('yearLevels').optional({ values: 'falsy' }).custom(isReportYearLevels),
   body('sponsorshipIds').optional({ values: 'falsy' }).custom(isReportSponsorshipIds),
+  validateErrors,
+];
+
+// --- Matching runs ---
+
+// Lower-cased because ids read from the database are compared as lower-case text.
+const matchingId = (chain: any, field: string) =>
+  chain.isUUID().withMessage(formatMessage(VALIDATION_MESSAGES.MATCHING_ID_INVALID, { field })).toLowerCase();
+const matchingRunId = () => matchingId(param('runId'), 'runId');
+const matchingPair = () => [matchingId(body('sponsorshipId'), 'sponsorshipId'), matchingId(body('studentId'), 'studentId')];
+const matchingReason = () =>
+  body('reason').isString().trim().isLength({ min: 1, max: 1000 }).withMessage(VALIDATION_MESSAGES.MATCHING_REASON_REQUIRED);
+
+export const validateMatchingRunId = [matchingRunId(), validateErrors];
+
+export const validateMatchingRun = [
+  body('name').isString().trim().isLength({ min: 1, max: 255 }).withMessage(VALIDATION_MESSAGES.MATCHING_NAME_REQUIRED),
+  body('sponsorshipIds')
+    .customSanitizer((value) => (Array.isArray(value) ? Array.from(new Set(value.map((v) => String(v).toLowerCase()))) : value))
+    .isArray({ min: 2, max: 50 }).withMessage(VALIDATION_MESSAGES.MATCHING_SPONSORSHIPS_INVALID),
+  matchingId(body('sponsorshipIds.*'), 'sponsorshipIds'),
+  validateErrors,
+];
+
+export const validateMatchingOverride = [matchingRunId(), ...matchingPair(), matchingReason(), validateErrors];
+export const validateMatchingOverrideId = [matchingRunId(), matchingId(param('overrideId'), 'overrideId'), validateErrors];
+export const validateMatchingDecline = validateMatchingOverride;
+export const validateMatchingReplacement = [matchingRunId(), ...matchingPair(), validateErrors];
+
+// Not validateQueryParams: that one HTML-escapes `search`, so a name like O'Brien is never found.
+export const validateMatchingResultsQuery = [
+  matchingRunId(),
+  query('outcome').optional({ values: 'falsy' }).isIn(Object.values(matching_outcome)).withMessage(VALIDATION_MESSAGES.MATCHING_OUTCOME_INVALID),
+  query('offset').optional({ values: 'falsy' }).isInt({ min: 0 }).withMessage('Offset must be a non-negative integer').toInt(),
+  query('limit').optional({ values: 'falsy' }).isInt({ min: 1, max: 100 }).withMessage('Limit must be a positive integer between 1 and 100').toInt(),
   validateErrors,
 ];

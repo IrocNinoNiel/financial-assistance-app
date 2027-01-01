@@ -84,6 +84,13 @@ export const getUserDetails = async (userId: string) : Promise<user>  => {
   }
 }
 
+/** The password hash of an active user, or null. */
+export const getSessionUserRepo = async (userId: string): Promise<{ password: string } | null> =>
+  prisma.user.findUnique({
+    where: { id: uuidToBinary(userId), record_status: RecordStatus.ACTIVE },
+    select: { password: true },
+  });
+
 export const getRoleRepo = async (name: string) : Promise<any>  => {
   try {
     const user = await prisma.role.findFirst({

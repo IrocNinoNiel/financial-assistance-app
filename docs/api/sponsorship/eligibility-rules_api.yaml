@@ -1,0 +1,59 @@
+openapi: 3.0.3
+info:
+  title: "Sponsorship Eligibility Rules"
+  version: "1.0.0"
+  description: >
+    Optional rules per sponsorship, checked when its ranking is previewed or finalized. Applicants who
+    fail are left out of the scores and returned in `excluded` with every reason. Applying is not
+    blocked by these rules.
+
+
+    Only the fields added for this feature are listed here. Family income is father + mother +
+    guardian, in the same period (monthly or yearly) as the student profile. Required documents use
+    the existing `sponsorshipRequirements`; they only have to be uploaded, not verified.
+
+
+    When both grade rules are set, the grades a student has are checked and one blank grade is accepted.
+
+servers:
+  - url: "/api/v1"
+
+paths:
+  /sponsorships/coordinator:
+    post:
+      summary: "Create a sponsorship (eligibility fields only)"
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/RuleFields" } } } }
+      responses: { "201": { description: "Created; returns the fields below, with `citymuns` as `[{ id, name }]`" } }
+  /sponsorships/coordinator/{sponsorshipId}:
+    put:
+      summary: "Update a sponsorship (eligibility fields only)"
+      description: "`null` (or `[]` for citymunIds) clears a rule. Leaving a field out keeps it."
+      parameters: [{ name: sponsorshipId, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/RuleFields" } } } }
+      responses: { "200": { description: "Updated" } }
+
+components:
+  schemas:
+    RuleFields:
+      type: object
+      properties:
+        maxFamilyIncome: { type: number, nullable: true, minimum: 0 }
+        minShsGwa: { type: number, nullable: true, minimum: 75, maximum: 100 }
+        maxCollegeGwa: { type: number, nullable: true, minimum: 1, maximum: 5, description: "Lower is better" }
+        citymunIds: { type: array, nullable: true, items: { type: integer }, description: "Allowed permanent cities or municipalities" }
+    Excluded:
+      type: object
+      description: "One item of `excluded` in the ranking preview, finalize and get responses"
+      properties:
+        studentId: { type: string, format: uuid }
+        appId: { type: string, nullable: true }
+        name: { type: string }
+        reasons:
+          type: array
+          items:
+            type: object
+            properties:
+              code: { type: string, enum: [INCOME_TOO_HIGH, GRADE_TOO_LOW, RESIDENCY_MISMATCH, DOCUMENT_MISSING, DATA_MISSING] }
+              message: { type: string }
+              actual: {}
+              required: {}

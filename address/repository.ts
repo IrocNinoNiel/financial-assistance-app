@@ -127,3 +127,5 @@ export const checkBarangayExistRepo = async ( brgCode: string, id: number ): Pro
    }
 }
 
+export const countCityMunsRepo = async ( ids: number[] ): Promise<number> =>
+    prisma.citymun.count({ where: { id: { in: ids } } });

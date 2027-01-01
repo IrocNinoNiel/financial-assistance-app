@@ -62,8 +62,9 @@ at the time of the chosen term. The report header does not claim otherwise.
 All sponsorships (`record_status = true`) matching the filters, plus `availability=available|full`.
 
 Columns: Sponsorship Name, Batch No., Academic Year, Semester, Duration (from–to), Slots
-(`sponsorship.slot`), Awarded (count of grantees: AWARDED + DELISTED + GRADUATED), Remaining
-(`max(slot − awarded, 0)`), Fund Allocation, Allowance per Student, Availability
+(`sponsorship.slot`, the cap on applicants in the application list), Award Limit
+(`sponsorship.limit`), Awarded (count of grantees: AWARDED + DELISTED + GRADUATED), Remaining
+(`max(limit − awarded, 0)`), Fund Allocation, Allowance per Student, Availability
 (`Available` when Remaining > 0, otherwise `Full`).
 
 Sorted by academic year (desc), sponsorship name, batch.

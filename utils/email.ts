@@ -26,7 +26,6 @@ export const sendEmail = async (options: EmailOptions): Promise<boolean> => {
         };
 
         await transporter.sendMail(mailOptions);
-        console.log(`Email sent successfully to ${options.to}`);
         return true;
     } catch (error) {
         console.error('Error sending email:', error);

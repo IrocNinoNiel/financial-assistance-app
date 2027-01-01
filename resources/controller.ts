@@ -15,7 +15,7 @@ import {
     ResourceResponse
 } from "./service";
 import { upload } from "../middleware/uploads";
-import { allowRoles } from "../middleware/authentication";
+import { allowRoles, authentication } from "../middleware/authentication";
 import path from "path";
 
 const UPLOADS_ROOT = path.resolve("uploads");
@@ -50,6 +50,7 @@ export default () => {
     // Create resource (admin only)
     resourceAPI.post(
         '/',
+        authentication,
         allowRoles('system admin', 'financial assistance coordinator'),
         upload.single("file"),
         async (req: Request, res: Response): Promise<void> => {
@@ -82,6 +83,7 @@ export default () => {
     // Update resource
     resourceAPI.put(
         '/:resourceId',
+        authentication,
         allowRoles('system admin', 'financial assistance coordinator'),
         checkResourceExists,
         upload.single("file"),
@@ -116,6 +118,7 @@ export default () => {
     // Delete resource (soft delete)
     resourceAPI.delete(
         '/:resourceId',
+        authentication,
         allowRoles('system admin', 'financial assistance coordinator'),
         checkResourceExists,
         async (req: Request, res: Response): Promise<void> => {

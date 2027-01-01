@@ -1,7 +1,7 @@
 import { binaryToUuid, extractUserFromToken, GetStudentFile, PartialStudentUser, QueryParams, StudentListResponse, StudentRequest, UploadedAnnouncementFile, uuidToBinary } from "../utils";
 import { v4 as uuidv4 } from 'uuid';
 import { convertStudentResponseToStudent, convertToSiblingData, convertToStudentUser, toStudentFileResponse, toStudentResponse } from "../utils/converter";
-import { checkIfStudentRepo, doesStudentExistRepo, getAllStudentRepo, getOneStudentRepo, isEmailTakenByAnotherStudentRepo, registerSiblingsRepo, registerStudentRepo, updateSiblingsRepo, updateStudentRepo, getOneStudentUsingUserIdRepo } from './repository';
+import { checkIfStudentRepo, doesStudentExistRepo, getAllStudentRepo, getOneStudentRepo, isEmailTakenByAnotherStudentRepo, isOwnStudentRepo, registerSiblingsRepo, registerStudentRepo, updateSiblingsRepo, updateStudentRepo, getOneStudentUsingUserIdRepo } from './repository';
 import { Prisma, student } from "@prisma/client";
 import { partialUpdateUserRepo } from "../user/repository";
 import { getAllFileOfStudent } from "../file/service";
@@ -13,15 +13,12 @@ export const registerStudentService = async ( data: StudentRequest, authHeader: 
     const userId = userDetails.userId;
    
     const studentData: Prisma.studentUncheckedCreateInput = convertStudentResponseToStudent(data, userId);
-    console.log("Student data to be saved", studentData);
     const student: student = await registerStudentRepo(studentData);
 
     const siblingData: Prisma.siblingUncheckedCreateInput[] = convertToSiblingData(binaryToUuid(student.id), data.siblings);
-    console.log("Student sibling data to be saved", siblingData);
     await registerSiblingsRepo(siblingData)
 
     const convertedResult = toStudentResponse(student );
-    console.log("Student Data Successfully created",convertedResult);
     return convertedResult;
 }
 
@@ -29,23 +26,20 @@ export const updateStudentService = async ( data: StudentRequest, authHeader: an
 
     const userDetails = extractUserFromToken(authHeader);
     const createdUserId = userDetails.userId;
-    const userId = data.userId;
     const convertedId = uuidToBinary(studentId);
 
-    const studentData: Prisma.studentUncheckedCreateInput = convertStudentResponseToStudent(data, createdUserId);
+    // The account behind a profile never changes, whatever `userId` the request holds.
+    const { user_id, ...studentData } = convertStudentResponseToStudent(data, createdUserId);
     const student: student = await updateStudentRepo(studentData, convertedId);
-    console.log("Student data has been updated", studentData);
 
     const userData: PartialStudentUser = convertToStudentUser( data );
-    await partialUpdateUserRepo( userData, userId);
+    await partialUpdateUserRepo( userData, binaryToUuid(student.user_id));
 
     const siblingData: Prisma.siblingUncheckedCreateInput[] = convertToSiblingData(binaryToUuid(student.id), data.siblings);
     await updateSiblingsRepo(binaryToUuid(student.id), siblingData)
-    console.log("Student sibling has been saved", siblingData);
 
     const response = await getOneStudentRepo( studentId );
     const convertedResult = toStudentResponse( response );
-    console.log("Student Data Successfully get",convertedResult);
     return convertedResult;
 }
 
@@ -68,7 +62,6 @@ export const getOneStudent = async ( studentId: string ) => {
 export const getOneStudentUsingUserId = async ( userId: string ) => {
     const data = await getOneStudentUsingUserIdRepo( userId );
 
-    console.log("get one student", data);
     if(data === null) { 
         return null;
     }
@@ -93,3 +86,6 @@ export const getStudentFiles = async ( studentId: string ): Promise<GetStudentFi
     const converted: GetStudentFile[] = studentFiles.map( item => toStudentFileResponse(item));
     return converted;
 }
+
+export const isOwnStudent = async ( studentId: string, userId: string ): Promise<boolean> =>
+    !!studentId && isOwnStudentRepo( studentId, userId );

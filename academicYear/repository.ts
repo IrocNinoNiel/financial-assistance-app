@@ -53,3 +53,9 @@ export const checkAcademicYearIdRepo = async ( academicYearId: string ): Promise
     return data === null;
 }
 
+export const isAcademicYearInUseRepo = async (id: string): Promise<boolean> => {
+    const sponsorships = await prisma.sponsorship.count({
+        where: { academic_year_id: uuidToBinary(id), record_status: RecordStatus.ACTIVE },
+    });
+    return sponsorships > 0;
+}

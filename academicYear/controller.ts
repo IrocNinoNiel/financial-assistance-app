@@ -3,12 +3,13 @@ import { ResponseHandler } from "../response";
 import { createAcadYear, deleteOneAcadYear, getAllAcadYear, getOneAcadYear, updateAcadYear } from './service';
 import { AcademicYearRequest, AcademicYearResponse, SUCCESS_MESSAGES } from "../utils";
 import { validateAcademicYear, validateAcademicYearId } from "../middleware/validation";
+import { allowRoles } from "../middleware/authentication";
 
 export default () => {
 
     const academicYearApi = Router();
 
-    academicYearApi.post('/', validateAcademicYear, async (req, res) => {
+    academicYearApi.post('/', allowRoles('system admin'), validateAcademicYear, async (req, res) => {
 
         try {
             const payload: AcademicYearRequest = req.body;
@@ -20,7 +21,7 @@ export default () => {
         }
     });
 
-    academicYearApi.put('/:academicYearId', validateAcademicYear, validateAcademicYearId, async (req, res) => {
+    academicYearApi.put('/:academicYearId', allowRoles('system admin'), validateAcademicYear, validateAcademicYearId, async (req, res) => {
 
         try {
             const payload: AcademicYearRequest = req.body;
@@ -56,7 +57,7 @@ export default () => {
         }
     });
 
-    academicYearApi.delete('/:academicYearId', validateAcademicYearId, async (req, res) => {
+    academicYearApi.delete('/:academicYearId', allowRoles('system admin'), validateAcademicYearId, async (req, res) => {
 
         try {
             const { academicYearId } = req.params;

@@ -1,6 +1,6 @@
 import { AddressResponse } from "../utils";
 import { toAddressResponse } from "../utils/converter";
-import { checkBarangayExistRepo, checkCityMunExistRepo, checkProvinceExistRepo, checkRegionExistRepo, getBarangaysRepo, getCityMunsRepo, getProvincesRepo, getRegionsRepo } from "./repository";
+import { countCityMunsRepo, checkBarangayExistRepo, checkCityMunExistRepo, checkProvinceExistRepo, checkRegionExistRepo, getBarangaysRepo, getCityMunsRepo, getProvincesRepo, getRegionsRepo } from "./repository";
 
 
 export const getRegions = async (): Promise<AddressResponse[]> => {
@@ -54,3 +54,7 @@ export const checkCityMunExist = async ( citymunCode: string = "", id: number = 
 export const checkBarangayExist = async ( brgCode: string = "", id: number = 0 ):  Promise<boolean> => {
     return checkBarangayExistRepo( brgCode, id );
 }
+
+/** True when every (distinct) city/municipality id exists. */
+export const doCityMunsExist = async ( ids: number[] ): Promise<boolean> =>
+    ids.length === 0 || (await countCityMunsRepo( ids )) === ids.length;

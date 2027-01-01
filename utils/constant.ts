@@ -19,7 +19,8 @@ export const ERROR_MESSAGES = {
     INVALID_NAME: 'Name is required',
     INVALID_ID: 'Invalid or missing category ID',
     INVALID_HEADER: 'Invalid Authorization in the header',
-    INVALID_TOKEN: 'Invalid API Token'
+    INVALID_TOKEN: 'Invalid API Token',
+    UNREADABLE_REQUEST: 'The request could not be read'
 };
 
 
@@ -66,6 +67,9 @@ export enum APPLICATION_STATUS {
     // Post-award Monitoring (grantee lifecycle) Statuses
     DELISTED = "DELISTED",
     GRADUATED = "GRADUATED",
+
+    // Turned the award down; frees the seat.
+    DECLINED = "DECLINED",
 }
 
 // The grantee base set surfaced by the Monitoring List. A student becomes a
@@ -303,6 +307,11 @@ export const VALIDATION_MESSAGES = {
     USERNAME_IN_USE: "Username Already Used",
     PASSWORD_REQUIRED: "Password Required",
     PASSWORD_LENGTH: "Password Minimum length is 6",
+    CURRENT_PASSWORD_REQUIRED: "Current password is required",
+    CURRENT_PASSWORD_WRONG: "Current password is incorrect",
+    LOGIN_FAILED: "Invalid username or password",
+    TOO_MANY_ATTEMPTS: "Too many attempts. Try again in 15 minutes.",
+    CANNOT_DELETE_SELF: "You cannot delete your own account",
     PASSWORD_MISMATCH: "Password Mismatch",
     INVALID_ROLE: "Invalid Role",
     INVALID_MOBILE_NUMBER: "Invalid Phone Number",
@@ -321,6 +330,8 @@ export const VALIDATION_MESSAGES = {
     NOT_FOUND_CITYMUN: "City/Municipality does not exist in the system",
     FILE_ID_REQUIRED: "File Id is Required",
     FILE_ID_NOT_FOUND: "File not found",
+    NO_FILE: "No file uploaded",
+    FILE_CONTENT_INVALID: "The file's content does not match its type",
     STUDENT_ID_REQUIRED: "Student Id is Required",
     STUDENT_NOT_FOUND: "Student not found",
     USER_ID_REQUIRED: "userId is required",
@@ -345,9 +356,11 @@ export const VALIDATION_MESSAGES = {
     ACADEMIC_YEAR_DATE_TO_REQUIRED: "dateTo is required",
     ACADEMIC_YEAR_ALREADY_EXISTS: "Academic year already exists",
     ACADEMIC_YEAR_ID_REQUIRED: "AcademicYearId is required",
+    ACADEMIC_YEAR_IN_USE: "This academic year has scholarships and cannot be deleted",
     ACADEMIC_YEAR_ID_NOT_FOUND: "AcademicYearId not found",
     SPONSORSHIP_ID_REQUIRED: "sponsorshipId is required",
     SPONSORSHIP_ID_NOT_FOUND: "sponsorshipId not found",
+    SPONSORSHIP_ALLOWANCE_OVER_FUND: "Allowance per student cannot be more than the fund allocation",
     SPONSORSHIP_NAME_REQUIRED: "name is required for sponsorship",
     SPONSORSHIP_NAME_INVALID: "Sponsorship with the same name and batch number already exist",
     SPONSORSHIP_DURATION_FROM_REQUIRED: "durationFrom is required and must be date",
@@ -377,6 +390,10 @@ export const VALIDATION_MESSAGES = {
     ELIGIBILITY_DECLARATION_MISSING: "Complete your profile: answer whether you currently have another scholarship",
     ELIGIBILITY_HAS_EXISTING_SCHOLARSHIP: "This sponsorship does not accept students who already have a scholarship",
     SPONSORSHIP_ALLOW_EXISTING_INVALID: "allowExistingScholarship must be true or false",
+    SPONSORSHIP_MAX_INCOME_INVALID: "maxFamilyIncome must be a number that is 0 or more",
+    SPONSORSHIP_MIN_SHS_GWA_INVALID: "minShsGwa must be from 75 to 100",
+    SPONSORSHIP_MAX_COLLEGE_GWA_INVALID: "maxCollegeGwa must be from 1.0 to 5.0",
+    SPONSORSHIP_CITYMUN_INVALID: "citymunIds must be a list of existing city or municipality ids",
     EXTERNAL_SCHOLARSHIP_INVALID: "Please answer whether you currently have another scholarship",
     EXTERNAL_SCHOLARSHIP_NAME_REQUIRED: "Please enter the name of your other scholarship (up to 255 characters)",
     ANN_SPON_NOT_OPEN: "Announcements can only be linked to a sponsorship that is accepting applications",
@@ -454,6 +471,35 @@ export const VALIDATION_MESSAGES = {
     RANKING_NO_CRITERIA: 'Ranking is not possible yet: set up the criteria and their pairwise comparisons for this sponsorship first.',
     RANKING_INCOMPLETE: 'Ranking is blocked: not every pair of criteria has been compared. Update the criteria first.',
     RANKING_NO_APPLICANTS: 'There are no applicants waiting in Ranking Selection to rank.',
+    RANKING_ALL_EXCLUDED: 'Nobody can be ranked: every applicant fails an eligibility rule or is missing a value for a criterion.',
+    RULE_DATA_MISSING: 'No value for {field}.',
+    RULE_INCOME_TOO_HIGH: 'Family income is {actual}; the maximum is {required}.',
+    RULE_SHS_GWA_TOO_LOW: 'SHS GWA is {actual}; the minimum is {required}.',
+    RULE_COLLEGE_GWA_TOO_LOW: 'College GWA is {actual}; it must be {required} or better.',
+    RULE_RESIDENCY_MISMATCH: 'Permanent address is not in: {required}.',
+    RULE_DOCUMENT_MISSING: 'Required document not uploaded: {required}.',
+    MATCHING_NAME_REQUIRED: 'name is required and must be at most 255 characters',
+    MATCHING_SPONSORSHIPS_INVALID: 'sponsorshipIds must list at least 2 different sponsorships',
+    MATCHING_ID_INVALID: '{field} must be a valid UUID',
+    MATCHING_REASON_REQUIRED: 'reason is required and must be at most 1000 characters',
+    MATCHING_OUTCOME_INVALID: 'outcome must be one of: AWARDED | WAITLISTED | CONFLICT_SKIPPED | INELIGIBLE | EXCLUDED | DECLINED',
+    MATCHING_RUN_NOT_FOUND: 'Matching run not found.',
+    MATCHING_NOT_DRAFT: 'Only a draft matching run can be changed.',
+    MATCHING_NOT_CONFIRMED: 'This is only possible while the matching run is confirmed.',
+    MATCHING_OUTDATED: 'Seats, rankings or applications changed since this draft was calculated. Recalculate it and review the new result before confirming.',
+    MATCHING_RUN_ACTIVE: 'This scholarship is part of the matching run "{name}". Use that run, or discard or close it first.',
+    MATCHING_DIFFERENT_YEARS: 'All scholarships in a matching run must belong to the same academic year.',
+    MATCHING_GRANT_NOT_FOUND: 'One or more scholarships were not found or are not handled by you.',
+    MATCHING_GRANT_UNAVAILABLE: '{name}: {reason}',
+    MATCHING_GRANT_NOT_RANKED: 'Finalize its ranking first.',
+    MATCHING_GRANT_NO_ALLOWANCE: 'Fill in its allowance per student first.',
+    MATCHING_GRANT_NO_SEATS: 'It has no free seats or not enough funds for one more student.',
+    MATCHING_STUDENT_NOT_IN_RUN: 'This student is not a ranked applicant of that scholarship in this run.',
+    MATCHING_OVERRIDE_EXISTS: 'This student is already excluded from that scholarship.',
+    MATCHING_OVERRIDE_NOT_FOUND: 'Override not found.',
+    MATCHING_NOT_AWARDED: 'This student does not hold an award from that scholarship in this run.',
+    MATCHING_NOT_NEXT: 'This student is no longer the next one to replace a declined award. Reload the suggestions.',
+    MATCHING_HAS_EXISTING: 'Already has a scholarship, which this one does not allow.',
     RANKING_NOT_FINALIZED: 'Finalize the ranking (with this applicant in it) before marking the applicant as ranked.',
     RANKING_REPORT_NOT_FINALIZED: 'There is no finalized ranking for this sponsorship yet.',
     RANKING_REPORT_FORMAT_INVALID: "format must be 'pdf' or 'xlsx'",
@@ -504,4 +550,31 @@ export const VALIDATION_MESSAGES = {
     DTS_SETUP_IS_ACTIVE_INVALID: "isActive must be a boolean",
     DTS_SETUP_IN_USE: "This office is still holding open document tracks and cannot be deleted",
     DTS_OFFICE_ID_INVALID: "officeId must be null or the UUID of an active destination office",
+};
+
+/** Texts of a matching run, filled in with formatMessage. */
+export const MATCHING_MESSAGES = {
+    STAFF_AWARDED: 'Awarded: {name}.',
+    STAFF_REPLACEMENT: 'Awarded from the waitlist: {name}.',
+    STAFF_DECLINED: 'Declined {name}; review the suggested replacement.',
+    STAFF_WAITLISTED: 'Waitlisted #{position} for {name}.',
+    STAFF_CONFLICT_SKIPPED: 'Skipped for {name}: one scholarship per student.',
+    STAFF_EXCLUDED: 'Excluded from {name}: {reason}',
+    STAFF_NEAR_MISS: 'Near miss for {name}: {reason}',
+    STAFF_INELIGIBLE: 'Not eligible for {name}: {reason}',
+
+    STUDENT_AWARDED: 'You have been awarded {name}.',
+    STUDENT_WAITLISTED: 'You are #{position} on the waitlist for {name}. You may be offered a place if someone declines.',
+    STUDENT_CONFLICT_SKIPPED: 'You qualified for {name}, but each student can receive only one scholarship.',
+    STUDENT_DECLINED: 'Your award from {name} was recorded as declined.',
+    STUDENT_EXCLUDED: 'You were not selected for {name}. Please contact the financial assistance office for details.',
+    STUDENT_INELIGIBLE: 'You were not eligible for {name}. {reason}',
+
+    NOTIFICATION_TITLE: 'Scholarship matching result',
+    NOTIFICATION_AVAILABLE: 'Your scholarship matching result is available.',
+
+    ALERT_TIE_AT_CUTOFF: '{name}: equal ranks competed for the last seat; decided by family income, then application date.',
+    ALERT_UNFILLED_SEATS: '{name}: {count} seat(s) unfilled.',
+    ALERT_LEFTOVER_BUDGET: '{name}: {amount} left, not enough for one more full allowance.',
+    ALERT_OVERRIDES: '{count} manual exclusion(s) were made in this run.',
 };

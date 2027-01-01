@@ -104,3 +104,6 @@ export const doesFileExistRepo = async (fileId: string): Promise<boolean> => {
     });
     return !!file;
 }
+
+export const getFileStudentIdRepo = async (fileId: string): Promise<Uint8Array | null> =>
+  (await prisma.file.findUnique({ where: { id: uuidToBinary(fileId) }, select: { student_id: true } }))?.student_id ?? null;

@@ -22,6 +22,7 @@ import publicController from "./public/controller";
 import monitoringController from "./monitoring/controller";
 import documentTrackingController from "./documentTracking/controller";
 import reportController from "./report/controller";
+import matchingController from "./matching/controller";
 
 const routes = Router();
 
@@ -47,6 +48,7 @@ routes.use("/public", publicController()); // No authentication required
 routes.use("/monitoring", authentication, monitoringController());
 routes.use("/document-tracks", authentication, documentTrackingController());
 routes.use("/reports", authentication, reportController());
+routes.use("/matching-runs", authentication, matchingController());
 
 routes.get("/verify", authentication, (req, res) => {
     res.json({ valid: true, message: "you have access to this api" });
