@@ -1392,7 +1392,7 @@ const processApplicantsData = async (
       [ColumnEnum.EXAM_STATUS]: EVALUATION_SCORE[applicant.examStatus] ?? null,
     };
     const { first_name, middle_name, last_name } = applicant.student;
-    const row: Record<string, any> = { id: applicant.studentId, name: `${first_name} ${middle_name} ${last_name}` };
+    const row: Record<string, any> = { id: applicant.studentId, name: [first_name, middle_name, last_name].filter(Boolean).join(" ") };
 
     for (const criterion of criteriaOrder) {
       row[criterion.criterionAName] = isColumnBased(criterion)
